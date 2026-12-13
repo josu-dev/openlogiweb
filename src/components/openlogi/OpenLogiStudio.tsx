@@ -8,6 +8,7 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  Check,
   Copy,
   ExternalLink,
   FlaskConical,
@@ -39,7 +40,6 @@ import { DiagnosticsPanel } from '#/components/openlogi/DiagnosticsPanel'
 import { DpiPanel } from '#/components/openlogi/DpiPanel'
 import type { CameraPreset, ZoomRequest } from '#/components/openlogi/HardwareViewer3D'
 import { RgbPanel } from '#/components/openlogi/RgbPanel'
-import { Alert, AlertDescription, AlertTitle } from '#/components/ui/alert'
 import { Button } from '#/components/ui/button'
 import {
   Dialog,
@@ -56,6 +56,7 @@ import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -96,6 +97,8 @@ const THEME_OPTIONS = [
 ] as const
 
 const emptySubscribe = () => () => {}
+
+let hasConsentedWebHidUnavailable = false
 
 async function copyLinuxUdevSnippet() {
   try {
@@ -181,6 +184,10 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
   )
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
   const [protocolDialogOpen, setProtocolDialogOpen] = useState(false)
+  const [webHidNoticeAccepted, setWebHidNoticeAccepted] = useState(
+    () => hasConsentedWebHidUnavailable,
+  )
+  const [webHidNoticeReady, setWebHidNoticeReady] = useState(false)
   const [rgbPreviewOverride, setRgbPreviewOverride] = useState<{
     deviceId: string
     preview: { colorHex: string; effect: RgbEffectKind }
@@ -203,6 +210,22 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
       reconnectWebHidMutate()
     }
   }, [mode, webHidAvailable, reconnectWebHidMutate])
+
+  useEffect(() => {
+    if (mode !== 'live' || webHidAvailable || webHidNoticeAccepted) return
+    const frame = window.requestAnimationFrame(() => {
+      setWebHidNoticeReady(true)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [mode, webHidAvailable, webHidNoticeAccepted])
+
+  const webHidNoticeOpen =
+    mounted && mode === 'live' && !webHidAvailable && !webHidNoticeAccepted && webHidNoticeReady
+
+  const handleAcceptWebHidNotice = () => {
+    hasConsentedWebHidUnavailable = true
+    setWebHidNoticeAccepted(true)
+  }
 
   const effectiveTheme: 'light' | 'dark' = mounted && resolvedTheme === 'light' ? 'light' : 'dark'
   const activeThemeOption =
@@ -384,29 +407,29 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
 
       {/* Minimal Studio Top Navigation */}
       <header className="sticky top-0 z-30 order-1 w-full xl:pointer-events-none xl:static xl:z-20 xl:order-1 xl:shrink-0">
-        <div className="mx-auto grid max-w-[1600px] grid-cols-[auto_1fr] items-center gap-3 px-4 py-4 sm:px-7 lg:grid-cols-[1fr_auto_1fr]">
+        <div className="mx-auto grid max-w-[1600px] grid-cols-[auto_1fr] items-center gap-2 px-4 py-4 min-[840px]:grid-cols-[1fr_auto_1fr] sm:gap-3 sm:px-7">
           {/* Left: Brand Identity */}
-          <div className="flex w-fit items-center gap-3 xl:pointer-events-auto">
-            <Link to="/" className="group flex items-center gap-2.5">
-              <div className="flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform group-hover:scale-[1.03]">
+          <div className="flex w-fit shrink-0 items-center gap-2 sm:gap-3 xl:pointer-events-auto">
+            <Link to="/" className="group flex items-center gap-2 sm:gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform group-hover:scale-[1.03]">
                 <AudioLines className="size-4.5" />
               </div>
-              <span className="font-[family-name:var(--font-display)] text-[15px] font-bold tracking-tight text-foreground">
+              <span className="font-[family-name:var(--font-display)] text-[15px] font-bold tracking-tight whitespace-nowrap text-foreground">
                 OpenLogiWeb
               </span>
             </Link>
             <AlphaVersionBadge />
           </div>
 
-          {/* Center: Mode Switcher Pill */}
-          <div className="order-3 col-span-2 flex justify-center lg:order-2 lg:col-span-1">
+          {/* Center: Mode Switcher Pill (moves into right overflow menu when narrow) */}
+          <div className="hidden justify-center min-[840px]:flex">
             <nav
               aria-label="Studio Mode"
               className="studio-pill inline-flex items-center gap-0.5 rounded-full p-1 xl:pointer-events-auto"
             >
               <Link
                 to="/"
-                className={`rounded-full px-4 py-1.5 text-xs font-medium transition-all ${
+                className={`rounded-full px-4 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                   mode === 'live'
                     ? 'bg-primary text-primary-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -416,7 +439,7 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
               </Link>
               <Link
                 to="/emulate"
-                className={`rounded-full px-4 py-1.5 text-xs font-medium transition-all ${
+                className={`rounded-full px-4 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                   mode === 'emulate'
                     ? 'bg-primary text-primary-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -428,38 +451,23 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
           </div>
 
           {/* Right: Device Status Pill + Primary CTA + Overflow Menu */}
-          <div className="order-2 flex w-fit items-center justify-end gap-2 justify-self-end lg:order-3 xl:pointer-events-auto">
-            {selectedDevice && (
-              <div className="studio-pill hidden items-center gap-2 rounded-full px-3.5 py-1.5 text-xs xl:inline-flex">
-                {selectedDevice.battery ? (
-                  <BatteryStatusIcon
-                    level={selectedDevice.battery.level}
-                    charging={selectedDevice.battery.charging}
-                    className="size-3.5 shrink-0"
-                  />
-                ) : (
-                  <Usb className="size-3.5 shrink-0 text-primary" />
-                )}
-                <span className="max-w-[155px] truncate font-medium text-foreground">
-                  {selectedDevice.name}
-                </span>
-                {selectedDevice.battery && (
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    {selectedDevice.battery.level}%
-                  </span>
-                )}
-              </div>
-            )}
+          <div className="flex w-fit items-center justify-end gap-2 justify-self-end xl:pointer-events-auto">
+            {selectedDevice && <DeviceStatusPill device={selectedDevice} />}
 
             {mode === 'live' && (
               <Button
                 type="button"
                 onClick={handleConnect}
                 disabled={connectWebHid.isPending || !webHidAvailable}
-                className="h-9 rounded-full bg-foreground px-4 text-xs font-medium text-background shadow-xs hover:bg-foreground/90 dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary/90"
+                className="h-9 rounded-full bg-foreground px-3 text-xs font-medium whitespace-nowrap text-background shadow-xs hover:bg-foreground/90 sm:px-4 dark:bg-primary dark:text-primary-foreground dark:hover:bg-primary/90"
               >
                 <Usb className="size-3.5" />
-                <span>{connectWebHid.isPending ? 'Connecting…' : 'Connect Device'}</span>
+                <span className="hidden sm:inline">
+                  {connectWebHid.isPending ? 'Connecting…' : 'Connect Device'}
+                </span>
+                <span className="sm:hidden">
+                  {connectWebHid.isPending ? 'Connecting…' : 'Connect'}
+                </span>
               </Button>
             )}
 
@@ -475,6 +483,22 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem asChild className="min-[840px]:hidden">
+                  <Link to="/" aria-current={mode === 'live' ? 'page' : undefined}>
+                    <Usb className="size-3.5 text-primary" />
+                    <span className="flex-1">Live Hardware</span>
+                    {mode === 'live' && <Check className="size-3.5 text-primary" />}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild className="min-[840px]:hidden">
+                  <Link to="/emulate" aria-current={mode === 'emulate' ? 'page' : undefined}>
+                    <FlaskConical className="size-3.5 text-primary" />
+                    <span className="flex-1">Virtual Lab</span>
+                    {mode === 'emulate' && <Check className="size-3.5 text-primary" />}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="min-[840px]:hidden" />
+
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
                     <ActiveThemeIcon className="size-3.5 text-primary" />
@@ -520,6 +544,61 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
           </div>
         </div>
       </header>
+
+      {/* WebHID Unavailable Consent Dialog */}
+      <Dialog open={webHidNoticeOpen}>
+        <DialogContent
+          showCloseButton={false}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+          className="border-warning/50 bg-card bg-linear-to-b from-warning/[0.13] via-warning/[0.04] to-card shadow-xl ring-1 shadow-warning/15 ring-warning/25 duration-300 ease-out sm:max-w-lg dark:border-warning/45 dark:from-warning/[0.17] dark:via-warning/[0.05] dark:to-card dark:shadow-black/70 dark:ring-warning/20"
+        >
+          <DialogHeader className="text-left">
+            <DialogTitle className="flex items-center gap-2.5 text-base leading-snug text-foreground">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-warning/40 bg-warning/15 text-warning">
+                <AlertTriangle className="size-4" />
+              </span>
+              <span>WebHID Unavailable in This Browser</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 text-sm text-muted-foreground">
+            <DialogDescription className="text-sm leading-relaxed text-muted-foreground">
+              Direct hardware access isn&apos;t supported in your current browser environment.
+            </DialogDescription>
+            <div className="rounded-xl border border-warning/35 bg-warning/12 px-3.5 py-2.5 leading-relaxed text-foreground">
+              Live Hardware mode requires a Chromium-based browser (
+              <strong className="font-semibold">Chrome, Edge, Brave, Arc</strong>) over{' '}
+              <strong className="font-semibold">HTTPS</strong>.
+            </div>
+            <p className="leading-relaxed">
+              You can still try the <strong className="text-foreground">Virtual Lab</strong> to test
+              the studio.
+            </p>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              asChild
+              className="rounded-full border-border/80 bg-card/80 px-4 hover:bg-muted"
+            >
+              <Link to="/emulate">
+                <FlaskConical className="size-3.5 text-primary" />
+                Open Virtual Lab
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              onClick={handleAcceptWebHidNotice}
+              className="rounded-full bg-warning px-4 font-semibold text-warning-foreground shadow-xs hover:bg-warning/90"
+            >
+              I Understand
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Protocol Info Dialog */}
       <Dialog open={protocolDialogOpen} onOpenChange={setProtocolDialogOpen}>
@@ -658,21 +737,6 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
             : 'relative z-10 order-5 mx-auto flex w-full max-w-[1600px] flex-1 flex-col justify-start px-4 pt-2 pb-8 sm:px-7 xl:pointer-events-none xl:order-2 xl:min-h-0 xl:pt-3 xl:pb-2'
         }
       >
-        {mode === 'live' && !webHidAvailable && (
-          <Alert className="pointer-events-auto mx-auto mb-5 max-w-2xl border-warning/35 bg-warning/10">
-            <Info className="size-4 text-warning" />
-            <AlertTitle className="text-foreground">WebHID Unavailable in This Browser</AlertTitle>
-            <AlertDescription className="text-muted-foreground">
-              Direct hardware access requires a Chromium browser (Chrome, Edge, Brave, Arc) over
-              HTTPS or <code className="font-mono">localhost</code>. Visit{' '}
-              <Link to="/emulate" className="font-medium text-primary underline">
-                Virtual Lab
-              </Link>{' '}
-              to explore the 3D studio with simulated Logitech gear.
-            </AlertDescription>
-          </Alert>
-        )}
-
         {devices.length === 0 ? (
           mode === 'emulate' ? (
             <div className="studio-card mx-auto my-12 max-w-lg rounded-2xl p-9 text-center">
@@ -1086,6 +1150,96 @@ function AutoRotateIcon({ active }: { active: boolean }) {
       </g>
       {!active && <path d="M3 3 21 21" strokeWidth={2.1} />}
     </svg>
+  )
+}
+
+function DeviceStatusPill({ device }: { device: OpenLogiDevice }) {
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [hoverOpen, setHoverOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
+
+  const open = pinned || hoverOpen
+
+  const ariaLabel = device.battery
+    ? `${device.name} — ${device.battery.charging ? 'Charging' : 'Battery'} ${device.battery.level}%`
+    : `${device.name} — Wired USB`
+
+  return (
+    <>
+      <div className="studio-pill hidden items-center gap-2 rounded-full px-3.5 py-1.5 text-xs xl:inline-flex">
+        {device.battery ? (
+          <BatteryStatusIcon
+            level={device.battery.level}
+            charging={device.battery.charging}
+            className="size-3.5 shrink-0"
+          />
+        ) : (
+          <Usb className="size-3.5 shrink-0 text-primary" />
+        )}
+        <span className="max-w-[155px] truncate font-medium text-foreground">{device.name}</span>
+        {device.battery && (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {device.battery.level}%
+          </span>
+        )}
+      </div>
+
+      <Tooltip open={open} onOpenChange={setHoverOpen}>
+        <TooltipTrigger asChild>
+          <Button
+            ref={triggerRef}
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={ariaLabel}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.preventDefault()
+              if (pinned) {
+                setPinned(false)
+                setHoverOpen(false)
+              } else {
+                setPinned(true)
+              }
+            }}
+            className="cursor-pointer rounded-full text-muted-foreground hover:text-foreground xl:hidden"
+          >
+            {device.battery ? (
+              <BatteryStatusIcon
+                level={device.battery.level}
+                charging={device.battery.charging}
+                className="size-5 shrink-0"
+              />
+            ) : (
+              <Usb className="size-4.5 shrink-0 text-primary" />
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent
+          side="bottom"
+          sideOffset={6}
+          className="xl:hidden"
+          onPointerDownOutside={(e) => {
+            if (e.target instanceof Node && triggerRef.current?.contains(e.target)) return
+            setPinned(false)
+            setHoverOpen(false)
+          }}
+          onEscapeKeyDown={() => {
+            setPinned(false)
+            setHoverOpen(false)
+          }}
+        >
+          <span className="inline-flex items-center gap-2">
+            <span className="font-medium">{device.name}</span>
+            <span className="font-mono opacity-75">
+              {device.battery
+                ? `${device.battery.charging ? 'Charging · ' : ''}${device.battery.level}%`
+                : 'Wired'}
+            </span>
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </>
   )
 }
 

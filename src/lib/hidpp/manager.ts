@@ -307,7 +307,7 @@ class OpenLogiManager {
   async requestAndConnectDevice(): Promise<ConnectWebHidResult> {
     if (!isWebHidSupported()) {
       throw new Error(
-        'WebHID is not available in this browser. Use a Chromium-based browser (Chrome, Edge, Brave, Arc) over HTTPS or localhost.',
+        'WebHID is not available in this browser. Use a Chromium-based browser (Chrome, Edge, Brave, Arc) over HTTPS.',
       )
     }
 
