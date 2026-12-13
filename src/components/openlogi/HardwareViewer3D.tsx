@@ -788,7 +788,7 @@ export function HardwareViewer3D({
     renderer.setSize(width, height)
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = THREE.PCFShadowMap
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
@@ -1110,14 +1110,16 @@ export function HardwareViewer3D({
     })
     resizeObserver.observe(container)
 
-    const clock = new THREE.Clock()
+    const timer = new THREE.Timer()
+    timer.connect(document)
     const tempColor = new THREE.Color()
     const highlightPrimary = new THREE.Color('#2563eb')
     let frameId = 0
 
-    const animate = () => {
+    const animate = (timestamp?: number) => {
       frameId = requestAnimationFrame(animate)
-      const elapsed = clock.getElapsedTime()
+      timer.update(timestamp)
+      const elapsed = timer.getElapsed()
       const st = stateRef.current
 
       if (cameraTargetPosRef.current && orbitTargetRef.current) {
@@ -1194,6 +1196,7 @@ export function HardwareViewer3D({
       disposed = true
       studioRigRef.current = null
       cancelAnimationFrame(frameId)
+      timer.dispose()
       resizeObserver.disconnect()
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
