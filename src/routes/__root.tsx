@@ -4,6 +4,7 @@ import { HeadContent, Scripts, createRootRouteWithContext } from '@tanstack/reac
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { ThemeProvider } from 'next-themes'
 
+import { StudioErrorBoundaryPage, StudioNotFoundPage } from '#/components/openlogi/StudioErrorPage'
 import { Toaster } from '#/components/ui/sonner'
 import { TooltipProvider } from '#/components/ui/tooltip'
 
@@ -41,6 +42,8 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
       },
     ],
   }),
+  errorComponent: StudioErrorBoundaryPage,
+  notFoundComponent: StudioNotFoundPage,
   shellComponent: RootDocument,
 })
 
