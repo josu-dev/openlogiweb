@@ -47,6 +47,15 @@ pnpm preview    # Preview production build
 pnpm check      # Run lint, format check, and typecheck
 ```
 
+## Legal Notice & Disclaimer
+
+OpenLogiWeb is an independent, community-developed open-source project.
+
+- **No Logitech Affiliation**: This project is **not** affiliated with, authorized, maintained, sponsored, or endorsed by **Logitech International S.A.** or any of its subsidiaries, affiliates, or related companies.
+- **No OpenLogi Affiliation**: This project is **not** affiliated with, endorsed by, or associated with **OpenLogi** (including OpenLogi Inc. or any other company, organization, or project operating under the "OpenLogi" name).
+- **Trademarks**: Logitech, Logi, Logitech G, LIGHTSYNC, LIGHTSPEED, Logi Bolt, Unifying, MX, G HUB, Logi Options+, and all related product names and brands are trademarks or registered trademarks of Logitech Europe S.A. and/or its affiliates. All other trademarks are the property of their respective owners and are referenced solely for compatibility and identification purposes.
+- **No Warranty**: OpenLogiWeb communicates directly with peripherals over WebHID and is provided **"as is"**, without warranty of any kind, under the MIT License. Use at your own risk.
+
 ## License
 
 [MIT](./LICENSE)

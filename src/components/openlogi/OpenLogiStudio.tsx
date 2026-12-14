@@ -23,6 +23,7 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
+  Scale,
   Sun,
   Terminal,
   Trash2,
@@ -39,6 +40,7 @@ import { DeviceStageHeader, DeviceVisualizer } from '#/components/openlogi/Devic
 import { DiagnosticsPanel } from '#/components/openlogi/DiagnosticsPanel'
 import { DpiPanel } from '#/components/openlogi/DpiPanel'
 import type { CameraPreset, ZoomRequest } from '#/components/openlogi/HardwareViewer3D'
+import { LegalDisclaimerDialog, StudioLegalFooter } from '#/components/openlogi/LegalNotice'
 import { RgbPanel } from '#/components/openlogi/RgbPanel'
 import { Button } from '#/components/ui/button'
 import {
@@ -184,6 +186,7 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
   )
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
   const [protocolDialogOpen, setProtocolDialogOpen] = useState(false)
+  const [legalDialogOpen, setLegalDialogOpen] = useState(false)
   const [webHidNoticeAccepted, setWebHidNoticeAccepted] = useState(
     () => hasConsentedWebHidUnavailable,
   )
@@ -539,6 +542,13 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
                   <Terminal className="size-3.5 text-primary" />
                   Linux udev Setup
                 </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem onSelect={() => setLegalDialogOpen(true)}>
+                  <Scale className="size-3.5 text-primary" />
+                  Legal &amp; Disclaimer
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -720,6 +730,9 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Legal Notice & Disclaimer Dialog */}
+      <LegalDisclaimerDialog open={legalDialogOpen} onOpenChange={setLegalDialogOpen} />
 
       {/* Centered Floating Eyebrow Telemetry & Hero Device Title */}
       {selectedDevice && (
@@ -934,7 +947,11 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
 
       {/* Bottom Floating Finish & Perspective Dock */}
       {selectedDevice && (
-        <footer className="relative z-20 order-4 flex justify-center px-4 pt-1 pb-4 xl:pointer-events-none xl:order-3 xl:shrink-0 xl:pt-2 xl:pb-5">
+        <div
+          role="toolbar"
+          aria-label="3D stage controls"
+          className="relative z-20 order-4 flex justify-center px-4 pt-1 pb-4 xl:pointer-events-none xl:order-3 xl:shrink-0 xl:pt-1.5 xl:pb-2"
+        >
           <div className="studio-pill pointer-events-auto inline-flex flex-wrap items-center justify-center gap-3 rounded-full px-3.5 py-1.5">
             {/* FINISH Swatches */}
             <div className="flex items-center">
@@ -1062,8 +1079,18 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
               </TooltipContent>
             </Tooltip>
           </div>
-        </footer>
+        </div>
       )}
+
+      {/* Subtle Always-Visible Legal Disclaimer Footer */}
+      <StudioLegalFooter
+        onOpenLegal={() => setLegalDialogOpen(true)}
+        className={
+          selectedDevice
+            ? 'order-6 pt-2 pb-5 xl:pointer-events-none xl:order-4 xl:shrink-0 xl:pt-2.5 xl:pb-3.5'
+            : 'order-6 mt-auto pt-4 pb-5'
+        }
+      />
     </div>
   )
 }
@@ -1269,7 +1296,7 @@ function AlphaVersionBadge() {
               setPinned(true)
             }
           }}
-          className="inline-flex cursor-pointer items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary uppercase shadow-2xs backdrop-blur-md transition-colors hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="hidden cursor-pointer items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary uppercase shadow-2xs backdrop-blur-md transition-colors hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:inline-flex"
         >
           Alpha
         </button>
@@ -1277,6 +1304,7 @@ function AlphaVersionBadge() {
       <TooltipContent
         side="bottom"
         sideOffset={6}
+        className="hidden sm:block"
         onPointerDownOutside={(e) => {
           if (e.target instanceof Node && triggerRef.current?.contains(e.target)) return
           setPinned(false)

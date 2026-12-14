@@ -8,12 +8,14 @@ import {
   Moon,
   MoreHorizontal,
   RefreshCw,
+  Scale,
   Sun,
   Usb,
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 
+import { LegalDisclaimerDialog, StudioLegalFooter } from '#/components/openlogi/LegalNotice'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -165,6 +167,7 @@ interface StudioErrorViewProps {
 
 export function StudioErrorView({ status, message, onReset }: StudioErrorViewProps) {
   const router = useRouter()
+  const [legalDialogOpen, setLegalDialogOpen] = useState(false)
   const pathname = useRouterState({
     select: (state) => state.location.pathname || '/',
   })
@@ -179,7 +182,9 @@ export function StudioErrorView({ status, message, onReset }: StudioErrorViewPro
 
   return (
     <div className="relative flex min-h-dvh flex-col overflow-x-clip">
-      <StudioErrorHeader />
+      <StudioErrorHeader onOpenLegal={() => setLegalDialogOpen(true)} />
+
+      <LegalDisclaimerDialog open={legalDialogOpen} onOpenChange={setLegalDialogOpen} />
 
       <main className="relative z-10 flex flex-1 flex-col justify-center px-4 pb-16 sm:px-7">
         <div className="mx-auto flex w-full max-w-xl flex-col items-center text-center">
@@ -229,11 +234,16 @@ export function StudioErrorView({ status, message, onReset }: StudioErrorViewPro
           </div>
         </div>
       </main>
+
+      <StudioLegalFooter
+        onOpenLegal={() => setLegalDialogOpen(true)}
+        className="mt-auto pt-4 pb-5"
+      />
     </div>
   )
 }
 
-function StudioErrorHeader() {
+function StudioErrorHeader({ onOpenLegal }: { onOpenLegal: () => void }) {
   const { theme, setTheme } = useTheme()
   const mounted = useSyncExternalStore(
     emptySubscribe,
@@ -260,11 +270,11 @@ function StudioErrorHeader() {
           </Link>
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary uppercase shadow-2xs backdrop-blur-md">
+              <span className="hidden items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary uppercase shadow-2xs backdrop-blur-md sm:inline-flex">
                 Alpha
               </span>
             </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>
+            <TooltipContent side="bottom" sideOffset={6} className="hidden sm:block">
               <span className="font-mono">v{APP_VERSION}</span>
             </TooltipContent>
           </Tooltip>
@@ -303,7 +313,7 @@ function StudioErrorHeader() {
                 <span className="hidden min-[840px]:inline">{activeThemeOption.label}</span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44 min-[840px]:w-36">
+            <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem asChild className="min-[840px]:hidden">
                 <Link to="/">
                   <Usb className="size-3.5 text-primary" />
@@ -332,6 +342,13 @@ function StudioErrorHeader() {
                   )
                 })}
               </DropdownMenuRadioGroup>
+
+              <DropdownMenuSeparator />
+
+              <DropdownMenuItem onSelect={onOpenLegal}>
+                <Scale className="size-3.5 text-primary" />
+                Legal &amp; Disclaimer
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

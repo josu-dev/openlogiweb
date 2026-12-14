@@ -23,6 +23,10 @@ OpenLogiWeb talks directly to Logitech peripherals locally in your browser using
 - **Browser**: Any WebHID-capable Chromium browser (Chrome, Edge, Brave, Opera, Vivaldi, Arc). Non-WebHID browsers can still explore the Virtual Lab at `/emulate`.
 - **Operating Systems**: Windows, macOS, ChromeOS, and Linux (Linux requires `hidraw` `uaccess` permissions for vendor ID `0x046d`).
 
+## Disclaimer
+
+OpenLogiWeb is an independent open-source project. It is not affiliated with, sponsored by, or endorsed by Logitech International S.A. (or any of its subsidiaries/affiliates), nor is it affiliated with or associated with OpenLogi (or any company, organization, or project using that name). All Logitech product names and trademarks belong to their respective owners and are used solely for compatibility identification.
+
 ## Optional
 
 - [Full Technical Reference](https://openlogiweb.josu.com.ar/llms-full.txt): Complete documentation of supported HID++ 2.0 features, Logitech receivers, device models, architecture, Linux `udev` rules, and FAQs.

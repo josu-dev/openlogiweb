@@ -86,6 +86,12 @@ Linux restricts raw HID (`/dev/hidraw*`) access to root by default for security.
 
 ---
 
+## Legal Notice & Disclaimer
+
+OpenLogiWeb is an independent, open-source project. It is **not** affiliated with, authorized, sponsored, or endorsed by **Logitech International S.A.** or any of its subsidiaries, affiliates, or related companies, and it is **not** affiliated with or associated with **OpenLogi** (including OpenLogi Inc. or any other company, organization, or project operating under the "OpenLogi" name). Logitech, Logi, Logitech G, LIGHTSYNC, LIGHTSPEED, Logi Bolt, Unifying, MX, G HUB, and Logi Options+ are trademarks or registered trademarks of Logitech Europe S.A. and/or its affiliates and are referenced solely for hardware compatibility. Software is provided "as is" under the MIT License without warranty of any kind.
+
+---
+
 ## Tech Stack
 
 - React 19, TypeScript, TanStack Start, TanStack Router, TanStack Query, TanStack Form
