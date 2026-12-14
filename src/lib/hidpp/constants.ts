@@ -310,3 +310,21 @@ export const HID_MOUSE_BUTTONS: Array<{ code: number; label: string }> = [
   { code: 4, label: 'Back (Btn 4)' },
   { code: 5, label: 'Forward (Btn 5)' },
 ]
+
+/**
+ * Logitech HID++ 0x8100 OnboardProfiles special button actions (binding type 0x90).
+ * Verified against libratbag hidpp20.h HIDPP20_BUTTON_SPECIAL_*.
+ */
+export const HID_ONBOARD_SPECIAL_ACTIONS: Array<{ code: number; label: string }> = [
+  { code: 0x05, label: 'DPI Cycle' },
+  { code: 0x03, label: 'DPI Up' },
+  { code: 0x04, label: 'DPI Down' },
+  { code: 0x07, label: 'DPI Shift' },
+  { code: 0x06, label: 'Default DPI' },
+  { code: 0x0a, label: 'Profile Cycle' },
+  { code: 0x08, label: 'Next Profile' },
+  { code: 0x09, label: 'Previous Profile' },
+  { code: 0x0b, label: 'G-Shift' },
+  { code: 0x01, label: 'Wheel Left Tilt' },
+  { code: 0x02, label: 'Wheel Right Tilt' },
+]

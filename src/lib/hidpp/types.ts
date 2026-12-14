@@ -41,10 +41,16 @@ export interface RgbZoneState {
   zoneIndex: number
   name: string
   effect: RgbEffectKind
+  /** Last non-disabled effect for restoring lighting when toggling RGB back on */
+  lastActiveEffect?: Exclude<RgbEffectKind, 'disabled'>
   colorHex: string
   speedMs: number
   brightness: number
   supportedEffects: RgbEffectKind[]
+  /** Per-zone hardware effect table index discovered via 0x8070/0x8071 getInfo */
+  effectIndexMap?: Partial<Record<RgbEffectKind, number>>
+  /** Whether this specific zone/cluster supports EEPROM persistence */
+  supportsNonVolatile?: boolean
 }
 
 export interface RgbState {
@@ -55,6 +61,25 @@ export interface RgbState {
 }
 
 export type PersistentActionKind = 'empty' | 'keyboard' | 'mouseButton' | 'consumerControl'
+
+export type OnboardButtonActionKind =
+  | 'mouseButton'
+  | 'keyboard'
+  | 'consumerControl'
+  | 'special'
+  | 'macro'
+  | 'disabled'
+
+export interface OnboardButtonBinding {
+  /** 0-based button index in the 0x8100 profile button table */
+  buttonIndex: number
+  kind: OnboardButtonActionKind
+  /** Mouse button number (1-16), HID key usage, consumer usage, or special opcode */
+  code: number
+  modifiers: ModifierFlags
+  /** Raw 4-byte hardware descriptor (preserved for macros / unknown opcodes) */
+  rawBytes: [number, number, number, number]
+}
 
 export interface ModifierFlags {
   ctrl: boolean
@@ -81,18 +106,30 @@ export interface ButtonMappingEntry {
     modifiers: ModifierFlags
     isRemapped: boolean
   }
+  /** Active onboard flash binding via 0x8100 OnboardProfiles (Logitech G gaming mice) */
+  onboardBinding?: OnboardButtonBinding
 }
 
 export interface OnboardProfileInfo {
   index: number
   name: string
   enabled: boolean
+  sector?: number
 }
 
 export interface OnboardState {
   mode: 'onboard' | 'host'
   activeProfile: number | null
   profiles: OnboardProfileInfo[]
+  memoryModel?: number
+  profileFormat?: number
+  macroFormat?: number
+  profileCountOob?: number
+  buttonCount?: number
+  sectorCount?: number
+  sectorSize?: number
+  /** True when the 0x8100 profile binary format is verified safe for read/write button editing */
+  supportsButtonWrite?: boolean
 }
 
 export interface ReportRateState {
@@ -150,12 +187,20 @@ export interface ApplyRgbPayload {
   persistToFlash: boolean
 }
 
+export interface ApplyRgbPowerPayload {
+  deviceId: string
+  enabled: boolean
+  persistToFlash: boolean
+}
+
 export interface ApplyButtonMappingPayload {
   deviceId: string
   cid: number
-  mode: 'persistent' | 'cid-remap'
+  mode: 'persistent' | 'cid-remap' | 'onboard'
   host?: number
   kind?: PersistentActionKind
+  onboardKind?: OnboardButtonActionKind
+  buttonIndex?: number
   usageCode?: number
   modifiers?: ModifierFlags
   targetCid?: number | null

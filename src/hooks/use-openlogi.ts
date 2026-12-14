@@ -8,6 +8,7 @@ import type {
   ApplyButtonMappingPayload,
   ApplyDpiPayload,
   ApplyRgbPayload,
+  ApplyRgbPowerPayload,
   OpenLogiDevice,
   PacketLogEntry,
 } from '#/lib/hidpp/types'
@@ -165,6 +166,14 @@ export function useApplyRgb() {
     mutationFn: (payload: ApplyRgbPayload) => openLogiManager.applyRgb(payload),
     onSuccess: (updated, vars) => {
       patchDeviceInCache(queryClient, updated)
+      if (vars.effect === 'disabled') {
+        toast.success(
+          vars.persistToFlash
+            ? 'Turned off zone lighting (saved to EEPROM)'
+            : 'Turned off zone lighting (RAM preview)',
+        )
+        return
+      }
       toast.success(
         vars.persistToFlash
           ? `Saved ${vars.effect} lighting (${vars.colorHex}) to device EEPROM`
@@ -177,6 +186,24 @@ export function useApplyRgb() {
   })
 }
 
+export function useSetRgbPower() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (payload: ApplyRgbPowerPayload) => openLogiManager.setRgbPower(payload),
+    onSuccess: (updated, vars) => {
+      patchDeviceInCache(queryClient, updated)
+      const target = vars.persistToFlash ? 'saved to EEPROM' : 'RAM only'
+      toast.success(
+        vars.enabled ? `Turned on RGB lighting (${target})` : `Turned off RGB lighting (${target})`,
+      )
+    },
+    onError: (err: Error) => {
+      toast.error(`RGB power toggle failed: ${err.message}`)
+    },
+  })
+}
+
 export function useApplyButtonMapping() {
   const queryClient = useQueryClient()
 
@@ -185,9 +212,11 @@ export function useApplyButtonMapping() {
     onSuccess: (updated, vars) => {
       patchDeviceInCache(queryClient, updated)
       toast.success(
-        vars.mode === 'persistent'
-          ? `Flashed persistent remap for 0x${vars.cid.toString(16).toUpperCase()} to device memory`
-          : `Updated hardware CID remap for 0x${vars.cid.toString(16).toUpperCase()}`,
+        vars.mode === 'onboard'
+          ? 'Saved button binding to mouse onboard profile (0x8100)'
+          : vars.mode === 'persistent'
+            ? `Flashed persistent remap for 0x${vars.cid.toString(16).toUpperCase()} to device memory`
+            : `Updated hardware CID remap for 0x${vars.cid.toString(16).toUpperCase()}`,
       )
     },
     onError: (err: Error) => {
@@ -200,11 +229,24 @@ export function useResetButtonMapping() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: ({ deviceId, cid, host }: { deviceId: string; cid: number; host?: number }) =>
-      openLogiManager.resetButtonMapping(deviceId, cid, host),
+    mutationFn: ({
+      deviceId,
+      cid,
+      host,
+      buttonIndex,
+    }: {
+      deviceId: string
+      cid: number
+      host?: number
+      buttonIndex?: number
+    }) => openLogiManager.resetButtonMapping(deviceId, cid, host, buttonIndex),
     onSuccess: (updated, vars) => {
       patchDeviceInCache(queryClient, updated)
-      toast.success(`Reset control 0x${vars.cid.toString(16).toUpperCase()} to factory default`)
+      toast.success(
+        vars.buttonIndex !== undefined
+          ? `Restored button ${vars.buttonIndex + 1} to factory ROM default`
+          : `Reset control 0x${vars.cid.toString(16).toUpperCase()} to factory default`,
+      )
     },
     onError: (err: Error) => {
       toast.error(`Reset failed: ${err.message}`)

@@ -18,6 +18,44 @@ export function DiagnosticsPanel({ device }: DiagnosticsPanelProps) {
   const packets = usePacketLogs()
   const [subView, setSubView] = useState<'packets' | 'features' | 'udev'>('packets')
 
+  const copyFeatureTable = async () => {
+    const header = [
+      `Device: ${device.name}`,
+      `PID: 0x${device.productId.toString(16).padStart(4, '0')}`,
+      device.unitId ? `UID: ${device.unitId}` : null,
+      `Protocol: ${device.protocolVersion}`,
+      `Transport: ${device.transport}`,
+      `Slot: 0x${device.deviceIndex.toString(16).padStart(2, '0')}`,
+    ]
+      .filter(Boolean)
+      .join(' | ')
+
+    const rows = device.features.map(
+      (f) =>
+        `#${String(f.index).padStart(2, ' ')}  0x${f.id.toString(16).padStart(4, '0')}  v${f.version}  ${f.name}`,
+    )
+
+    try {
+      await navigator.clipboard.writeText(`${header}\n\n${rows.join('\n')}`)
+      toast.success(`Copied ${device.features.length} features to clipboard`)
+    } catch {
+      toast.error('Could not copy feature table to clipboard')
+    }
+  }
+
+  const copyPacketLog = async () => {
+    const lines = packets.map(
+      (pkt) =>
+        `[${new Date(pkt.timestamp).toLocaleTimeString()}] ${pkt.direction.toUpperCase()}  ${pkt.summary}\n${hexBytes(pkt.bytes)}`,
+    )
+    try {
+      await navigator.clipboard.writeText(lines.join('\n\n'))
+      toast.success(`Copied ${packets.length} wire packets to clipboard`)
+    } catch {
+      toast.error('Could not copy wire packets to clipboard')
+    }
+  }
+
   return (
     <div className="space-y-4">
       {/* Header */}
@@ -57,19 +95,32 @@ export function DiagnosticsPanel({ device }: DiagnosticsPanelProps) {
       {/* Live HID++ Wire Packets */}
       {subView === 'packets' && (
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] text-muted-foreground">sw_id = 0x0A</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => openLogiManager.clearPacketLogs()}
-              disabled={packets.length === 0}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <Trash2 className="size-3" />
-              Clear
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={copyPacketLog}
+                disabled={packets.length === 0}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Copy className="size-3" />
+                Copy
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => openLogiManager.clearPacketLogs()}
+                disabled={packets.length === 0}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <Trash2 className="size-3" />
+                Clear
+              </Button>
+            </div>
           </div>
 
           <ScrollArea className="h-[268px] rounded-xl border border-border/80 bg-surface-well p-2.5 font-mono text-xs">
@@ -117,26 +168,45 @@ export function DiagnosticsPanel({ device }: DiagnosticsPanelProps) {
 
       {/* Feature Table */}
       {subView === 'features' && (
-        <ScrollArea className="h-[298px] rounded-xl border border-border/80 bg-surface-well p-2">
-          <div className="space-y-1.5">
-            {device.features.map((f) => (
-              <div
-                key={`${f.index}-${f.id}`}
-                className="flex items-center justify-between rounded-lg border border-border/60 bg-card px-2.5 py-2 text-xs"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
-                    0x{f.id.toString(16).padStart(4, '0')}
-                  </span>
-                  <span className="truncate font-medium text-foreground">{f.name}</span>
-                </div>
-                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                  #{f.index} v{f.version}
-                </span>
-              </div>
-            ))}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {device.protocolVersion} · {device.features.length} entries
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={copyFeatureTable}
+              disabled={device.features.length === 0}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <Copy className="size-3" />
+              Copy Table
+            </Button>
           </div>
-        </ScrollArea>
+
+          <ScrollArea className="h-[268px] rounded-xl border border-border/80 bg-surface-well p-2">
+            <div className="space-y-1.5">
+              {device.features.map((f) => (
+                <div
+                  key={`${f.index}-${f.id}`}
+                  className="flex items-center justify-between rounded-lg border border-border/60 bg-card px-2.5 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                      0x{f.id.toString(16).padStart(4, '0')}
+                    </span>
+                    <span className="truncate font-medium text-foreground">{f.name}</span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    #{f.index} v{f.version}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
+        </div>
       )}
 
       {/* Linux udev Permission Helper */}

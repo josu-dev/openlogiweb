@@ -344,6 +344,13 @@ export class HidppTransport {
       )
 
       req.resolve({ deviceIndex, payload: extended })
+    } else if (this.pending.length > 0) {
+      this.emitPacket(
+        'rx',
+        reportId,
+        bytes,
+        `unmatched dev 0x${deviceIndex.toString(16).padStart(2, '0')} · feat[${subOrFeature}] fn ${functionId} sw 0x${swId.toString(16)}`,
+      )
     }
   }
 

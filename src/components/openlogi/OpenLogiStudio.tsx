@@ -239,13 +239,16 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null
   const currentDeviceId = selectedDevice?.id ?? null
 
+  const defaultRgbZone =
+    selectedDevice?.rgb?.zones.find((z) => z.effect !== 'disabled') ?? selectedDevice?.rgb?.zones[0]
+
   const rgbPreview =
     selectedDevice && rgbPreviewOverride?.deviceId === selectedDevice.id
       ? rgbPreviewOverride.preview
-      : selectedDevice?.rgb?.zones[0]
+      : defaultRgbZone
         ? {
-            colorHex: selectedDevice.rgb.zones[0].colorHex,
-            effect: selectedDevice.rgb.zones[0].effect,
+            colorHex: defaultRgbZone.colorHex,
+            effect: defaultRgbZone.effect,
           }
         : null
 

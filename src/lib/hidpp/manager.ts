@@ -9,6 +9,8 @@ import {
 } from './constants'
 import { createDemoDevices } from './demo'
 import {
+  claimRgbEffectsSwControl,
+  encodeOnboardButtonBinding,
   enumerateFeatures,
   hexToRgb,
   pingHidpp20,
@@ -16,13 +18,16 @@ import {
   readButtons,
   readDeviceNameAndType,
   readDpiState,
+  readOnboardButtons,
   readOnboardState,
   readReportRate,
   readRgbState,
   readUnitId,
+  resetOnboardButtonBinding,
   resetPersistentButtonAction,
   writeCidHardwareRemap,
   writeDpi,
+  writeOnboardButtonBinding,
   writeOnboardMode,
   writeOnboardProfile,
   writePersistentButtonAction,
@@ -34,8 +39,11 @@ import type {
   ApplyButtonMappingPayload,
   ApplyDpiPayload,
   ApplyRgbPayload,
+  ApplyRgbPowerPayload,
   OpenLogiDevice,
   PacketLogEntry,
+  RgbEffectKind,
+  RgbZoneState,
   TransportKind,
 } from './types'
 
@@ -544,13 +552,20 @@ class OpenLogiManager {
         readReportRate(transport, deviceIndex, features),
       ])
 
+      const resolvedButtons =
+        buttonInfo.buttons.length > 0
+          ? buttonInfo.buttons
+          : onboard?.supportsButtonWrite
+            ? await readOnboardButtons(transport, deviceIndex, features, onboard)
+            : []
+
       const hasCapabilities = hasPeripheralCapabilities({
         dpi,
         rgb,
         battery,
         reportRate,
         onboard,
-        buttons: buttonInfo.buttons,
+        buttons: resolvedButtons,
       })
 
       // Skip phantom/ghost receiver slots (e.g. receiver stubs or empty slots with no
@@ -605,7 +620,7 @@ class OpenLogiManager {
         features,
         dpi,
         rgb,
-        buttons: buttonInfo.buttons,
+        buttons: resolvedButtons,
         supportsPersistentRemap: buttonInfo.supportsPersistentRemap,
         onboard,
         reportRate,
@@ -726,16 +741,98 @@ class OpenLogiManager {
     return structuredClone(demo)
   }
 
+  private resolveRestoredEffect(zone: RgbZoneState): Exclude<RgbEffectKind, 'disabled'> {
+    if (zone.effect !== 'disabled') return zone.effect
+    if (zone.lastActiveEffect) return zone.lastActiveEffect
+    const firstActive = zone.supportedEffects.find(
+      (ef): ef is Exclude<RgbEffectKind, 'disabled'> => ef !== 'disabled',
+    )
+    return firstActive ?? 'fixed'
+  }
+
+  private emitDemoRgbExchange(
+    demo: OpenLogiDevice,
+    params: {
+      zoneIndex: number
+      effect: RgbEffectKind
+      colorHex: string
+      speedMs: number
+      brightness: number
+      persistToFlash: boolean
+    },
+  ): void {
+    if (!demo.rgb) return
+    const feat = demo.features.find((f) => f.id === demo.rgb?.featureId)
+    const is8071 = demo.rgb.featureId === 0x8071
+    const isOff = params.effect === 'disabled' || params.brightness <= 0
+    const effectCode = isOff
+      ? 0
+      : params.effect === 'fixed'
+        ? 1
+        : params.effect === 'breathing'
+          ? 2
+          : params.effect === 'cycling'
+            ? 3
+            : 4
+    const persistenceByte = is8071
+      ? params.persistToFlash
+        ? 0x03
+        : 0x01
+      : params.persistToFlash
+        ? 0x01
+        : 0x00
+
+    let effectParams: number[]
+    if (isOff) {
+      effectParams = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    } else {
+      const [rawR, rawG, rawB] = hexToRgb(params.colorHex)
+      const scale = Math.max(0, Math.min(100, params.brightness)) / 100
+      const r = Math.round(rawR * scale)
+      const g = Math.round(rawG * scale)
+      const b = Math.round(rawB * scale)
+      const speedHi = (params.speedMs >> 8) & 0xff
+      const speedLo = params.speedMs & 0xff
+      effectParams =
+        params.effect === 'breathing'
+          ? is8071
+            ? [r, g, b, speedHi, speedLo, params.brightness, 0, 0, 0, 0]
+            : [r, g, b, speedHi, speedLo, 0x00, params.brightness, 0, 0, 0]
+          : params.effect === 'cycling' || params.effect === 'wave'
+            ? [0, 0, 0, 0, 0, speedHi, speedLo, params.brightness, 0, 0]
+            : [r, g, b, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    const summaryDetail = isOff ? 'disabled' : `${params.effect}, ${params.colorHex}`
+    this.emitDemoExchange(
+      demo.id,
+      demo.deviceIndex,
+      feat?.index ?? 9,
+      is8071 ? 1 : 3,
+      [params.zoneIndex, effectCode, ...effectParams, persistenceByte],
+      `${is8071 ? 'RgbEffects::setRgbClusterEffect' : 'ColorLedEffects::setZoneEffect'}(z=${params.zoneIndex}, ${summaryDetail}, ${params.persistToFlash ? 'EEPROM' : 'RAM'})`,
+    )
+  }
+
   async applyRgb(payload: ApplyRgbPayload): Promise<OpenLogiDevice> {
     const live = this.liveBindings.get(payload.deviceId)
     if (live) {
-      await writeRgbEffect(live.transport, live.device.deviceIndex, live.device.features, payload)
+      const existingZone = live.device.rgb?.zones.find((z) => z.zoneIndex === payload.zoneIndex)
+      await writeRgbEffect(live.transport, live.device.deviceIndex, live.device.features, {
+        ...payload,
+        effectIndexMap: existingZone?.effectIndexMap,
+        supportsNonVolatile: existingZone?.supportsNonVolatile,
+      })
       if (live.device.rgb) {
         live.device.rgb.zones = live.device.rgb.zones.map((z) =>
           z.zoneIndex === payload.zoneIndex
             ? {
                 ...z,
                 effect: payload.effect,
+                lastActiveEffect:
+                  payload.effect !== 'disabled'
+                    ? payload.effect
+                    : (z.lastActiveEffect ?? (z.effect !== 'disabled' ? z.effect : 'fixed')),
                 colorHex: payload.colorHex,
                 speedMs: payload.speedMs,
                 brightness: payload.brightness,
@@ -751,38 +848,7 @@ class OpenLogiManager {
       throw new Error('Device not found or RGB feature unavailable')
     }
 
-    const feat = demo.features.find((f) => f.id === demo.rgb?.featureId)
-    const [r, g, b] = hexToRgb(payload.colorHex)
-    this.emitDemoExchange(
-      demo.id,
-      demo.deviceIndex,
-      feat?.index ?? 9,
-      demo.rgb.featureId === 0x8071 ? 1 : 3,
-      [
-        payload.zoneIndex,
-        payload.effect === 'disabled'
-          ? 0
-          : payload.effect === 'fixed'
-            ? 1
-            : payload.effect === 'breathing'
-              ? 2
-              : payload.effect === 'cycling'
-                ? 3
-                : 4,
-        r,
-        g,
-        b,
-        (payload.speedMs >> 8) & 0xff,
-        payload.speedMs & 0xff,
-        payload.brightness,
-        0,
-        0,
-        0,
-        0,
-        payload.persistToFlash ? 0x03 : 0x01,
-      ],
-      `${demo.rgb.featureId === 0x8071 ? 'RgbEffects::setRgbClusterEffect' : 'ColorLedEffects::setZoneEffect'}(z=${payload.zoneIndex}, ${payload.effect}, ${payload.colorHex}, ${payload.persistToFlash ? 'EEPROM' : 'RAM'})`,
-    )
+    this.emitDemoRgbExchange(demo, payload)
 
     demo.rgb = {
       ...demo.rgb,
@@ -791,6 +857,10 @@ class OpenLogiManager {
           ? {
               ...z,
               effect: payload.effect,
+              lastActiveEffect:
+                payload.effect !== 'disabled'
+                  ? payload.effect
+                  : (z.lastActiveEffect ?? (z.effect !== 'disabled' ? z.effect : 'fixed')),
               colorHex: payload.colorHex,
               speedMs: payload.speedMs,
               brightness: payload.brightness,
@@ -802,9 +872,132 @@ class OpenLogiManager {
     return structuredClone(demo)
   }
 
+  async setRgbPower(payload: ApplyRgbPowerPayload): Promise<OpenLogiDevice> {
+    const live = this.liveBindings.get(payload.deviceId)
+    if (live) {
+      if (!live.device.rgb) {
+        throw new Error('Device does not expose 0x8070 or 0x8071 RGB lighting feature')
+      }
+
+      // Claim 0x8071 software control once before updating all zones rather than per zone
+      await claimRgbEffectsSwControl(live.transport, live.device.deviceIndex, live.device.features)
+
+      const nextZones: RgbZoneState[] = []
+      const zones = live.device.rgb.zones
+      for (let i = 0; i < zones.length; i++) {
+        const zone = zones[i]
+        const targetEffect: RgbEffectKind = payload.enabled
+          ? this.resolveRestoredEffect(zone)
+          : 'disabled'
+        const targetBrightness = zone.brightness > 0 ? zone.brightness : 100
+
+        await writeRgbEffect(live.transport, live.device.deviceIndex, live.device.features, {
+          zoneIndex: zone.zoneIndex,
+          effect: targetEffect,
+          colorHex: zone.colorHex,
+          speedMs: zone.speedMs,
+          brightness: targetBrightness,
+          persistToFlash: payload.persistToFlash,
+          effectIndexMap: zone.effectIndexMap,
+          supportsNonVolatile: zone.supportsNonVolatile,
+          skipSwControl: true,
+        })
+
+        // Pace multi-zone writes slightly (matches OpenLogi's 8ms FRAME_GAP) so controllers
+        // don't drop back-to-back cluster effect reports
+        if (i + 1 < zones.length) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10))
+        }
+
+        nextZones.push({
+          ...zone,
+          effect: targetEffect,
+          lastActiveEffect:
+            targetEffect !== 'disabled'
+              ? targetEffect
+              : (zone.lastActiveEffect ?? (zone.effect !== 'disabled' ? zone.effect : 'fixed')),
+          brightness: targetBrightness,
+        })
+      }
+
+      live.device.rgb = {
+        ...live.device.rgb,
+        zones: nextZones,
+      }
+      return structuredClone(live.device)
+    }
+
+    const demo = this.demoDevices.get(payload.deviceId)
+    if (!demo || !demo.rgb) {
+      throw new Error('Device not found or RGB feature unavailable')
+    }
+
+    const nextZones: RgbZoneState[] = []
+    for (const zone of demo.rgb.zones) {
+      const targetEffect: RgbEffectKind = payload.enabled
+        ? this.resolveRestoredEffect(zone)
+        : 'disabled'
+      const targetBrightness = zone.brightness > 0 ? zone.brightness : 100
+
+      this.emitDemoRgbExchange(demo, {
+        zoneIndex: zone.zoneIndex,
+        effect: targetEffect,
+        colorHex: zone.colorHex,
+        speedMs: zone.speedMs,
+        brightness: targetBrightness,
+        persistToFlash: payload.persistToFlash,
+      })
+
+      nextZones.push({
+        ...zone,
+        effect: targetEffect,
+        lastActiveEffect:
+          targetEffect !== 'disabled'
+            ? targetEffect
+            : (zone.lastActiveEffect ?? (zone.effect !== 'disabled' ? zone.effect : 'fixed')),
+        brightness: targetBrightness,
+      })
+    }
+
+    demo.rgb = {
+      ...demo.rgb,
+      zones: nextZones,
+    }
+    return structuredClone(demo)
+  }
+
   async applyButtonMapping(payload: ApplyButtonMappingPayload): Promise<OpenLogiDevice> {
     const live = this.liveBindings.get(payload.deviceId)
     if (live) {
+      if (payload.mode === 'onboard') {
+        if (!live.device.onboard?.supportsButtonWrite) {
+          throw new Error('Device does not support 0x8100 onboard profile button writes')
+        }
+        const matchedButton = live.device.buttons.find((b) => b.cid === payload.cid)
+        const buttonIndex = payload.buttonIndex ?? matchedButton?.onboardBinding?.buttonIndex
+        if (buttonIndex === undefined) {
+          throw new Error('Could not resolve onboard button slot index')
+        }
+        const mods = payload.modifiers ?? { ctrl: false, shift: false, alt: false, meta: false }
+        const rawAction = encodeOnboardButtonBinding(
+          payload.onboardKind ?? 'disabled',
+          payload.usageCode ?? 0,
+          mods,
+        )
+        const updatedBinding = await writeOnboardButtonBinding(
+          live.transport,
+          live.device.deviceIndex,
+          live.device.features,
+          live.device.onboard,
+          buttonIndex,
+          rawAction,
+        )
+        live.device.buttons = live.device.buttons.map((b) =>
+          b.cid === payload.cid ? { ...b, onboardBinding: updatedBinding } : b,
+        )
+        return structuredClone(live.device)
+      }
+
       if (payload.mode === 'persistent') {
         await writePersistentButtonAction(
           live.transport,
@@ -852,6 +1045,39 @@ class OpenLogiManager {
 
     const demo = this.demoDevices.get(payload.deviceId)
     if (!demo) throw new Error('Device not found')
+
+    if (payload.mode === 'onboard') {
+      const matchedButton = demo.buttons.find((b) => b.cid === payload.cid)
+      const buttonIndex = payload.buttonIndex ?? matchedButton?.onboardBinding?.buttonIndex ?? 0
+      const mods = payload.modifiers ?? { ctrl: false, shift: false, alt: false, meta: false }
+      const kind = payload.onboardKind ?? 'disabled'
+      const code = payload.usageCode ?? 0
+      const rawBytes = encodeOnboardButtonBinding(kind, code, mods)
+      const feat = demo.features.find((f) => f.id === 0x8100)
+      this.emitDemoExchange(
+        demo.id,
+        demo.deviceIndex,
+        feat?.index ?? 8,
+        7,
+        [buttonIndex, ...rawBytes],
+        `OnboardProfiles::writeButton(slot=${buttonIndex}, ${kind})`,
+      )
+      demo.buttons = demo.buttons.map((b) =>
+        b.cid === payload.cid
+          ? {
+              ...b,
+              onboardBinding: {
+                buttonIndex,
+                kind,
+                code,
+                modifiers: mods,
+                rawBytes,
+              },
+            }
+          : b,
+      )
+      return structuredClone(demo)
+    }
 
     if (payload.mode === 'persistent') {
       const feat = demo.features.find((f) => f.id === 0x1c00)
@@ -915,9 +1141,30 @@ class OpenLogiManager {
     return structuredClone(demo)
   }
 
-  async resetButtonMapping(deviceId: string, cid: number, host = 0): Promise<OpenLogiDevice> {
+  async resetButtonMapping(
+    deviceId: string,
+    cid: number,
+    host = 0,
+    buttonIndex?: number,
+  ): Promise<OpenLogiDevice> {
     const live = this.liveBindings.get(deviceId)
     if (live) {
+      const matchedButton = live.device.buttons.find((b) => b.cid === cid)
+      const onboardBtnIdx = buttonIndex ?? matchedButton?.onboardBinding?.buttonIndex
+      if (onboardBtnIdx !== undefined && live.device.onboard?.supportsButtonWrite) {
+        const restored = await resetOnboardButtonBinding(
+          live.transport,
+          live.device.deviceIndex,
+          live.device.features,
+          live.device.onboard,
+          onboardBtnIdx,
+        )
+        live.device.buttons = live.device.buttons.map((b) =>
+          b.cid === cid ? { ...b, onboardBinding: restored } : b,
+        )
+        return structuredClone(live.device)
+      }
+
       await resetPersistentButtonAction(
         live.transport,
         live.device.deviceIndex,
@@ -1012,6 +1259,20 @@ class OpenLogiManager {
           mode,
           activeProfile:
             mode === 'onboard' ? (activeProfile ?? live.device.onboard.activeProfile) : null,
+        }
+        if (
+          live.device.onboard.supportsButtonWrite &&
+          live.device.buttons.some((b) => b.onboardBinding)
+        ) {
+          const refreshedButtons = await readOnboardButtons(
+            live.transport,
+            live.device.deviceIndex,
+            live.device.features,
+            live.device.onboard,
+          )
+          if (refreshedButtons.length > 0) {
+            live.device.buttons = refreshedButtons
+          }
         }
       }
       return structuredClone(live.device)

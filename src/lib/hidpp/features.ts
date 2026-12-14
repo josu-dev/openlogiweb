@@ -7,6 +7,8 @@ import type {
   DpiState,
   FeatureEntry,
   ModifierFlags,
+  OnboardButtonActionKind,
+  OnboardButtonBinding,
   OnboardProfileInfo,
   OnboardState,
   PersistentActionKind,
@@ -474,6 +476,46 @@ export async function writeDpi(
   throw new Error('Device does not expose 0x2201 or 0x2202 DPI feature')
 }
 
+const CANONICAL_EFFECT_ORDER: ReadonlyArray<RgbEffectKind> = [
+  'disabled',
+  'fixed',
+  'breathing',
+  'cycling',
+  'wave',
+]
+
+const LOCATION_NAMES: Record<number, string> = {
+  1: 'Primary Zone',
+  2: 'Logo Zone',
+  3: 'Left Side',
+  4: 'Right Side',
+  5: 'Combined Zone',
+  6: 'Primary Zone 1',
+  7: 'Primary Zone 2',
+  8: 'Primary Zone 3',
+  9: 'Primary Zone 4',
+  10: 'Primary Zone 5',
+  11: 'Primary Zone 6',
+}
+
+function mapColorLedEffectId(effectId: number): RgbEffectKind | undefined {
+  switch (effectId) {
+    case 0x0000:
+      return 'disabled'
+    case 0x0001:
+      return 'fixed'
+    case 0x0002:
+    case 0x000a:
+      return 'breathing'
+    case 0x0003:
+      return 'cycling'
+    case 0x0004:
+      return 'wave'
+    default:
+      return undefined
+  }
+}
+
 export async function readRgbState(
   transport: HidppTransport,
   deviceIndex: number,
@@ -497,23 +539,89 @@ export async function readRgbState(
       ]
 
       for (let z = 0; z < zoneCount; z++) {
+        let effectIndexMap: Partial<Record<RgbEffectKind, number>> | undefined
+        let supportedEffects: RgbEffectKind[] = [
+          'disabled',
+          'fixed',
+          'breathing',
+          'cycling',
+          'wave',
+        ]
+        let zoneName = zoneNames[z] ?? `Zone ${z + 1}`
+
+        try {
+          const zoneInfo = await transport.sendV20(deviceIndex, colorLed.index, 0x01, [z, 0, 0], {
+            summary: `ColorLedEffects::getZoneInfo(${z})`,
+          })
+          const location = u16be(zoneInfo, 1)
+          if (LOCATION_NAMES[location]) {
+            zoneName = LOCATION_NAMES[location]
+          }
+          const effectCount = Math.min(zoneInfo[3] ?? 0, 16)
+          if (effectCount > 0) {
+            const discoveredMap: Partial<Record<RgbEffectKind, number>> = {}
+            for (let e = 0; e < effectCount; e++) {
+              try {
+                const efInfo = await transport.sendV20(
+                  deviceIndex,
+                  colorLed.index,
+                  0x02,
+                  [z, e, 0],
+                  { summary: `ColorLedEffects::getZoneEffectInfo(${z}, ${e})` },
+                )
+                const effectId = u16be(efInfo, 2)
+                const kind = mapColorLedEffectId(effectId)
+                if (kind && (discoveredMap[kind] === undefined || effectId === 0x000a)) {
+                  discoveredMap[kind] = e
+                }
+              } catch {
+                break
+              }
+            }
+
+            if (Object.keys(discoveredMap).length > 0) {
+              effectIndexMap = discoveredMap
+              // Always offer 'disabled' if the zone supports native disabled OR fixed (#000000 fallback)
+              supportedEffects = CANONICAL_EFFECT_ORDER.filter(
+                (kind) =>
+                  discoveredMap[kind] !== undefined ||
+                  (kind === 'disabled' && discoveredMap.fixed !== undefined),
+              )
+            }
+          }
+        } catch {
+          // Fall back to default effect assumptions if zone enumeration fails
+        }
+
         let colorHex = '#8b5cf6'
+        let initialEffect: RgbEffectKind = 'fixed'
         try {
           const cur = await transport.sendV20(deviceIndex, colorLed.index, 0x0c, [z, 0, 0], {
             summary: `ColorLedEffects::getCurrentColor(${z})`,
           })
-          colorHex = rgbToHex(cur[1] ?? 139, cur[2] ?? 92, cur[3] ?? 246)
+          const r = cur[1] ?? 0
+          const g = cur[2] ?? 0
+          const b = cur[3] ?? 0
+          if (r === 0 && g === 0 && b === 0) {
+            initialEffect = 'disabled'
+          } else {
+            colorHex = rgbToHex(r, g, b)
+          }
         } catch {
           // Use default
         }
+
         zones.push({
           zoneIndex: z,
-          name: zoneNames[z] ?? `Zone ${z + 1}`,
-          effect: 'fixed',
+          name: zoneName,
+          effect: initialEffect,
+          lastActiveEffect: 'fixed',
           colorHex,
           speedMs: 4000,
           brightness: 100,
-          supportedEffects: ['disabled', 'fixed', 'breathing', 'cycling', 'wave'],
+          supportedEffects,
+          effectIndexMap,
+          supportsNonVolatile: true,
         })
       }
 
@@ -531,6 +639,7 @@ export async function readRgbState(
   const rgbEffects = features.find((f) => f.id === FEATURE_IDS.RGB_EFFECTS)
   if (rgbEffects) {
     try {
+      // 0x8071 getInfo (device mode): bytes 0..1 echo 0xFF, 0xFF; byte 2 is cluster_count
       const devInfo = await transport.sendV20(
         deviceIndex,
         rgbEffects.index,
@@ -538,22 +647,94 @@ export async function readRgbState(
         [0xff, 0xff, 0x00],
         { summary: 'RgbEffects::getDeviceInfo' },
       )
-      const clusterCount = Math.min(devInfo[0] ?? 1, 6)
+      const clusterCount = Math.max(1, Math.min(devInfo[2] ?? 1, 6))
       const zones: RgbZoneState[] = []
+      let anyNonVolatile = false
+
       for (let c = 0; c < clusterCount; c++) {
+        let effectIndexMap: Partial<Record<RgbEffectKind, number>> | undefined
+        let supportedEffects: RgbEffectKind[] = [
+          'disabled',
+          'fixed',
+          'breathing',
+          'cycling',
+          'wave',
+        ]
+        let clusterName =
+          c === 0 ? 'Primary Cluster' : c === 1 ? 'Logo Cluster' : `Cluster ${c + 1}`
+        let supportsNonVolatile = true
+
+        try {
+          // 0x8071 getInfo (cluster mode): [cluster_index, 0xFF, 0x00]
+          // payload[2..4] = location (u16be), payload[4] = effects_number, payload[6] = effect_persistency
+          const clusterInfo = await transport.sendV20(
+            deviceIndex,
+            rgbEffects.index,
+            0x00,
+            [c, 0xff, 0x00],
+            { summary: `RgbEffects::getClusterInfo(${c})` },
+          )
+          const location = u16be(clusterInfo, 2)
+          if (LOCATION_NAMES[location]) {
+            clusterName = LOCATION_NAMES[location]
+          }
+          supportsNonVolatile = (clusterInfo[6] ?? 1) !== 0
+          const effectCount = Math.min(clusterInfo[4] ?? 0, 16)
+
+          if (effectCount > 0) {
+            const discoveredMap: Partial<Record<RgbEffectKind, number>> = {}
+            for (let e = 0; e < effectCount; e++) {
+              try {
+                // 0x8071 getInfo (effect mode): [cluster_index, effect_index, 0x00]
+                // payload[2..4] = effect_id (u16be)
+                const efInfo = await transport.sendV20(
+                  deviceIndex,
+                  rgbEffects.index,
+                  0x00,
+                  [c, e, 0x00],
+                  { summary: `RgbEffects::getEffectInfo(${c}, ${e})` },
+                )
+                const effectId = u16be(efInfo, 2)
+                const kind = mapColorLedEffectId(effectId)
+                if (kind && (discoveredMap[kind] === undefined || effectId === 0x000a)) {
+                  discoveredMap[kind] = e
+                }
+              } catch {
+                break
+              }
+            }
+
+            if (Object.keys(discoveredMap).length > 0) {
+              effectIndexMap = discoveredMap
+              supportedEffects = CANONICAL_EFFECT_ORDER.filter(
+                (kind) =>
+                  discoveredMap[kind] !== undefined ||
+                  (kind === 'disabled' && discoveredMap.fixed !== undefined),
+              )
+            }
+          }
+        } catch {
+          // Fall back to default cluster metadata if enumeration fails
+        }
+
+        if (supportsNonVolatile) anyNonVolatile = true
         zones.push({
           zoneIndex: c,
-          name: c === 0 ? 'Primary Cluster' : c === 1 ? 'Logo Cluster' : `Cluster ${c + 1}`,
+          name: clusterName,
           effect: 'fixed',
+          lastActiveEffect: 'fixed',
           colorHex: '#8b5cf6',
           speedMs: 4000,
           brightness: 100,
-          supportedEffects: ['disabled', 'fixed', 'breathing', 'cycling', 'wave'],
+          supportedEffects,
+          effectIndexMap,
+          supportsNonVolatile,
         })
       }
+
       return {
         featureId: 0x8071,
-        supportsNonVolatile: true,
+        supportsNonVolatile: anyNonVolatile,
         swControlActive: false,
         zones,
       }
@@ -573,6 +754,70 @@ const EFFECT_ID_MAP: Record<RgbEffectKind, number> = {
   wave: 4,
 }
 
+const ZERO_EFFECT_PARAMS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] as const
+
+/**
+ * 0x8071 SwControlFlags: bit 0 = ALL_CLUSTERS (required before setRgbClusterEffect),
+ * bit 1 = POWER_MODES (required before setPowerMode).
+ */
+const RGB_SW_CONTROL_ALL_CLUSTERS = 0x01
+
+export async function claimRgbEffectsSwControl(
+  transport: HidppTransport,
+  deviceIndex: number,
+  features: FeatureEntry[],
+): Promise<boolean> {
+  const rgbEffects = features.find((f) => f.id === FEATURE_IDS.RGB_EFFECTS)
+  if (!rgbEffects) return false
+
+  let prevControl = 0x00
+  let prevEvents = 0x00
+  try {
+    // 0x8071 fn 5 (manageSwControl): GetOrSet=0 reads current control & event flags
+    const current = await transport.sendV20(
+      deviceIndex,
+      rgbEffects.index,
+      0x05,
+      [0x00, 0x00, 0x00],
+      {
+        timeoutMs: 1200,
+        summary: 'RgbEffects::getSwControl',
+      },
+    )
+    prevControl = current[1] ?? 0x00
+    prevEvents = current[2] ?? 0x00
+    if ((prevControl & RGB_SW_CONTROL_ALL_CLUSTERS) !== 0) {
+      return true
+    }
+  } catch (err: unknown) {
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 0x08) {
+      throw err
+    }
+  }
+
+  try {
+    // 0x8071 fn 5 (manageSwControl): GetOrSet=1, control=(prev | ALL_CLUSTERS), events=prev
+    await transport.sendV20(
+      deviceIndex,
+      rgbEffects.index,
+      0x05,
+      [0x01, prevControl | RGB_SW_CONTROL_ALL_CLUSTERS, prevEvents],
+      {
+        timeoutMs: 1200,
+        summary: 'RgbEffects::setSwControl(ALL_CLUSTERS)',
+      },
+    )
+    return true
+  } catch (err: unknown) {
+    // Re-throw if the wireless device is asleep/unreachable (HID++ 1.0 ResourceError 0x08)
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 0x08) {
+      throw err
+    }
+    // Continue and attempt fn 0x01 setRgbClusterEffect directly if setSwControl is unsupported
+    return false
+  }
+}
+
 export async function writeRgbEffect(
   transport: HidppTransport,
   deviceIndex: number,
@@ -584,14 +829,18 @@ export async function writeRgbEffect(
     speedMs: number
     brightness: number
     persistToFlash: boolean
+    effectIndexMap?: Partial<Record<RgbEffectKind, number>>
+    supportsNonVolatile?: boolean
+    skipSwControl?: boolean
   },
 ): Promise<void> {
+  const isOff = params.effect === 'disabled' || params.brightness <= 0
   const [rawR, rawG, rawB] = hexToRgb(params.colorHex)
-  const scale = Math.max(0, Math.min(100, params.brightness)) / 100
-  const r = Math.round(rawR * scale)
-  const g = Math.round(rawG * scale)
-  const b = Math.round(rawB * scale)
-  const effectIdx = EFFECT_ID_MAP[params.effect]
+  const clampedBrightness = Math.max(0, Math.min(100, params.brightness))
+  const scale = clampedBrightness / 100
+  const r = isOff ? 0 : Math.round(rawR * scale)
+  const g = isOff ? 0 : Math.round(rawG * scale)
+  const b = isOff ? 0 : Math.round(rawB * scale)
   const speedHi = (params.speedMs >> 8) & 0xff
   const speedLo = params.speedMs & 0xff
 
@@ -600,12 +849,27 @@ export async function writeRgbEffect(
     // 0x8070 setZoneEffect(zone, effectIndex, params[10], persistence)
     // persistence: 0 = Volatile (RAM), 1 = Volatile + NonVolatile (EEPROM)
     const persistence = params.persistToFlash ? 0x01 : 0x00
-    const effectParams =
-      params.effect === 'breathing'
-        ? [r, g, b, speedHi, speedLo, 0x00, params.brightness, 0, 0, 0]
-        : params.effect === 'cycling' || params.effect === 'wave'
-          ? [0, 0, 0, 0, 0, speedHi, speedLo, params.brightness, 0, 0]
-          : [r, g, b, 0, 0, 0, 0, 0, 0, 0]
+    const indexMap = params.effectIndexMap
+    let effectIdx: number
+    let effectParams: number[]
+
+    if (isOff) {
+      // Use native 0x0000 Disabled index when advertised; otherwise fall back to Fixed (#000000)
+      if (indexMap && indexMap.disabled === undefined && indexMap.fixed !== undefined) {
+        effectIdx = indexMap.fixed
+      } else {
+        effectIdx = indexMap?.disabled ?? EFFECT_ID_MAP.disabled
+      }
+      effectParams = [...ZERO_EFFECT_PARAMS]
+    } else {
+      effectIdx = indexMap?.[params.effect] ?? EFFECT_ID_MAP[params.effect]
+      effectParams =
+        params.effect === 'breathing'
+          ? [r, g, b, speedHi, speedLo, 0x00, clampedBrightness, 0, 0, 0]
+          : params.effect === 'cycling' || params.effect === 'wave'
+            ? [0, 0, 0, 0, 0, speedHi, speedLo, clampedBrightness, 0, 0]
+            : [r, g, b, 0, 0, 0, 0, 0, 0, 0]
+    }
 
     await transport.sendV20(
       deviceIndex,
@@ -614,7 +878,7 @@ export async function writeRgbEffect(
       [params.zoneIndex, effectIdx, ...effectParams, persistence],
       {
         forceLong: true,
-        summary: `ColorLedEffects::setZoneEffect(z=${params.zoneIndex}, ${params.effect}, ${params.persistToFlash ? 'EEPROM' : 'RAM'})`,
+        summary: `ColorLedEffects::setZoneEffect(z=${params.zoneIndex}, ${isOff ? 'disabled' : params.effect}, ${params.persistToFlash ? 'EEPROM' : 'RAM'})`,
       },
     )
     return
@@ -622,16 +886,33 @@ export async function writeRgbEffect(
 
   const rgbEffects = features.find((f) => f.id === FEATURE_IDS.RGB_EFFECTS)
   if (rgbEffects) {
-    // 0x8071 requires software control bitmask before setting cluster effects
-    await transport.sendV20(deviceIndex, rgbEffects.index, 0x05, [0x01, 0xff, 0x00], {
-      summary: 'RgbEffects::setSwControl(ALL)',
-    })
-    // flags: bit 0 = VOLATILE, bit 1 = NON_VOLATILE
-    const flags = params.persistToFlash ? 0x03 : 0x01
-    const effectParams =
-      params.effect === 'breathing'
-        ? [r, g, b, speedHi, speedLo, params.brightness, 0, 0, 0, 0]
-        : [r, g, b, 0, 0, 0, 0, 0, 0, 0]
+    if (!params.skipSwControl) {
+      await claimRgbEffectsSwControl(transport, deviceIndex, features)
+    }
+    // flags: bit 0 = VOLATILE, bit 1 = NON_VOLATILE (only when cluster supports EEPROM persistency)
+    const allowNv = params.persistToFlash && params.supportsNonVolatile !== false
+    const flags = allowNv ? 0x03 : 0x01
+    const indexMap = params.effectIndexMap
+    let effectIdx: number
+    let effectParams: number[]
+
+    if (isOff) {
+      // Use native 0x0000 Disabled index when advertised; otherwise fall back to Fixed (#000000)
+      if (indexMap && indexMap.disabled === undefined && indexMap.fixed !== undefined) {
+        effectIdx = indexMap.fixed
+      } else {
+        effectIdx = indexMap?.disabled ?? EFFECT_ID_MAP.disabled
+      }
+      effectParams = [...ZERO_EFFECT_PARAMS]
+    } else {
+      effectIdx = indexMap?.[params.effect] ?? EFFECT_ID_MAP[params.effect]
+      effectParams =
+        params.effect === 'breathing'
+          ? [r, g, b, speedHi, speedLo, clampedBrightness, 0, 0, 0, 0]
+          : params.effect === 'cycling' || params.effect === 'wave'
+            ? [0, 0, 0, 0, 0, speedHi, speedLo, clampedBrightness, 0, 0]
+            : [r, g, b, 0, 0, 0, 0, 0, 0, 0]
+    }
 
     await transport.sendV20(
       deviceIndex,
@@ -640,7 +921,7 @@ export async function writeRgbEffect(
       [params.zoneIndex, effectIdx, ...effectParams, flags],
       {
         forceLong: true,
-        summary: `RgbEffects::setRgbClusterEffect(c=${params.zoneIndex}, ${params.effect}, ${params.persistToFlash ? 'EEPROM' : 'RAM'})`,
+        summary: `RgbEffects::setRgbClusterEffect(c=${params.zoneIndex}, ${isOff ? 'disabled' : params.effect}, ${allowNv ? 'EEPROM' : 'RAM'})`,
       },
     )
     return
@@ -858,6 +1139,234 @@ export async function writeCidHardwareRemap(
   )
 }
 
+const ONBOARD_USER_DIRECTORY_SECTOR = 0x0000
+const ONBOARD_ROM_DIRECTORY_SECTOR = 0x0100
+const ONBOARD_BUTTONS_OFFSET = 0x20
+const ONBOARD_NAME_OFFSET = 0xa0
+const ONBOARD_NAME_LEN = 48
+const ONBOARD_UNNAMED_PLACEHOLDER = 'PROFILE_NAME_DEFAULT'
+
+const ONBOARD_BUTTON_SLOTS: ReadonlyArray<{ cid: number; name: string }> = [
+  { cid: 0x0050, name: 'Left Click' },
+  { cid: 0x0051, name: 'Right Click' },
+  { cid: 0x0052, name: 'Middle Click' },
+  { cid: 0x0053, name: 'Back Button' },
+  { cid: 0x0056, name: 'Forward Button' },
+  { cid: 0x00fd, name: 'DPI Cycle' },
+]
+
+/**
+ * Logitech HID++ 2.0 CRC-16-CCITT (seed 0xFFFF, polynomial 0x1021), matching libratbag hidpp_crc_ccitt.
+ */
+export function hidppCrcCcitt(data: Uint8Array, length = data.length): number {
+  let crc = 0xffff
+  for (let i = 0; i < length; i++) {
+    const temp = ((crc >> 8) ^ (data[i] ?? 0)) & 0xff
+    crc = (crc << 8) & 0xffff
+    let quick = (temp ^ (temp >> 4)) & 0xffff
+    crc = (crc ^ quick) & 0xffff
+    quick = (quick << 5) & 0xffff
+    crc = (crc ^ quick) & 0xffff
+    quick = (quick << 7) & 0xffff
+    crc = (crc ^ quick) & 0xffff
+  }
+  return crc
+}
+
+function isOnboardSectorValid(data: Uint8Array, sectorSize: number): boolean {
+  if (sectorSize < 4 || data.length < sectorSize) return false
+  const expected = hidppCrcCcitt(data, sectorSize - 2)
+  const stored = u16be(data, sectorSize - 2)
+  return expected === stored
+}
+
+async function readOnboardSector(
+  transport: HidppTransport,
+  deviceIndex: number,
+  featureIndex: number,
+  sector: number,
+  sectorSize: number,
+): Promise<Uint8Array> {
+  const alignedLen = Math.max(sectorSize, Math.ceil(sectorSize / 16) * 16)
+  const buf = new Uint8Array(alignedLen).fill(0xff)
+  const sectorHi = (sector >> 8) & 0xff
+  const sectorLo = sector & 0xff
+
+  for (let offset = 0; offset < sectorSize; offset += 16) {
+    // Firmware rejects reads past sectorSize - 16 when sectorSize is not 16-byte aligned (e.g. 255)
+    const readOffset = sectorSize - offset < 16 ? sectorSize - 16 : offset
+    const chunk = await transport.sendV20(
+      deviceIndex,
+      featureIndex,
+      0x05,
+      [sectorHi, sectorLo, (readOffset >> 8) & 0xff, readOffset & 0xff],
+      {
+        forceLong: true,
+        summary: `OnboardProfiles::memoryRead(0x${sector.toString(16).padStart(4, '0')}+0x${readOffset.toString(16).padStart(2, '0')})`,
+      },
+    )
+    buf.set(chunk.subarray(0, 16), readOffset)
+  }
+
+  return buf
+}
+
+async function writeOnboardSector(
+  transport: HidppTransport,
+  deviceIndex: number,
+  featureIndex: number,
+  sector: number,
+  sectorSize: number,
+  source: Uint8Array,
+): Promise<void> {
+  if (sector >= ONBOARD_ROM_DIRECTORY_SECTOR) {
+    throw new Error(`Refusing to write read-only ROM sector 0x${sector.toString(16)}`)
+  }
+  const alignedLen = Math.max(sectorSize, Math.ceil(sectorSize / 16) * 16)
+  const buf = new Uint8Array(alignedLen).fill(0xff)
+  buf.set(source.subarray(0, Math.min(source.length, alignedLen)))
+
+  const crc = hidppCrcCcitt(buf, sectorSize - 2)
+  buf[sectorSize - 2] = (crc >> 8) & 0xff
+  buf[sectorSize - 1] = crc & 0xff
+
+  // 0x8100 fn 6: memoryAddrWrite(sector, subAddr=0, count=sectorSize)
+  await transport.sendV20(
+    deviceIndex,
+    featureIndex,
+    0x06,
+    [(sector >> 8) & 0xff, sector & 0xff, 0x00, 0x00, (sectorSize >> 8) & 0xff, sectorSize & 0xff],
+    {
+      forceLong: true,
+      summary: `OnboardProfiles::memoryAddrWrite(0x${sector.toString(16).padStart(4, '0')}, ${sectorSize}B)`,
+    },
+  )
+
+  // 0x8100 fn 7: memoryWrite(16 bytes per frame)
+  for (let offset = 0; offset < sectorSize; offset += 16) {
+    const chunk = Array.from(buf.subarray(offset, offset + 16))
+    await transport.sendV20(deviceIndex, featureIndex, 0x07, chunk, {
+      forceLong: true,
+      summary: `OnboardProfiles::memoryWrite(0x${sector.toString(16).padStart(4, '0')}+0x${offset.toString(16).padStart(2, '0')})`,
+    })
+  }
+
+  // 0x8100 fn 8: memoryWriteEnd
+  await transport.sendV20(deviceIndex, featureIndex, 0x08, [0, 0, 0], {
+    summary: `OnboardProfiles::memoryWriteEnd(0x${sector.toString(16).padStart(4, '0')})`,
+  })
+}
+
+function decodeUtf16LeProfileName(bytes: Uint8Array): string | undefined {
+  const units: number[] = []
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const unit = (bytes[i] ?? 0) | ((bytes[i + 1] ?? 0) << 8)
+    if (unit === 0x0000 || unit === 0xffff) break
+    units.push(unit)
+  }
+  const name = String.fromCharCode(...units).trim()
+  if (!name || name === ONBOARD_UNNAMED_PLACEHOLDER) return undefined
+  return name
+}
+
+function parseOnboardDirectory(
+  bytes: Uint8Array,
+  maxEntries: number,
+): Array<{ index: number; sector: number; enabled: boolean }> {
+  const entries: Array<{ index: number; sector: number; enabled: boolean }> = []
+  for (let i = 0; i < maxEntries && i * 4 + 3 < bytes.length; i++) {
+    const sector = u16be(bytes, i * 4)
+    if (sector === 0xffff) break
+    const index = sector & 0x00ff
+    if (index === 0) continue
+    entries.push({
+      index,
+      sector,
+      enabled: (bytes[i * 4 + 2] ?? 0) !== 0,
+    })
+  }
+  return entries
+}
+
+export function decodeOnboardButtonBinding(
+  buttonIndex: number,
+  sectorData: Uint8Array,
+  offset = ONBOARD_BUTTONS_OFFSET + buttonIndex * 4,
+): OnboardButtonBinding {
+  const b0 = sectorData[offset] ?? 0xff
+  const b1 = sectorData[offset + 1] ?? 0xff
+  const b2 = sectorData[offset + 2] ?? 0xff
+  const b3 = sectorData[offset + 3] ?? 0xff
+  const rawBytes: [number, number, number, number] = [b0, b1, b2, b3]
+  const emptyMods: ModifierFlags = { ctrl: false, shift: false, alt: false, meta: false }
+
+  if (b0 === 0xff) {
+    return { buttonIndex, kind: 'disabled', code: 0, modifiers: emptyMods, rawBytes }
+  }
+  if (b0 === 0x80) {
+    if (b1 === 0x01) {
+      const mask = (b2 << 8) | b3
+      let btn = 1
+      for (let bit = 0; bit < 16; bit++) {
+        if ((mask & (1 << bit)) !== 0) {
+          btn = bit + 1
+          break
+        }
+      }
+      return { buttonIndex, kind: 'mouseButton', code: btn, modifiers: emptyMods, rawBytes }
+    }
+    if (b1 === 0x02) {
+      return {
+        buttonIndex,
+        kind: 'keyboard',
+        code: b3,
+        modifiers: decodeModifiers(b2),
+        rawBytes,
+      }
+    }
+    if (b1 === 0x03) {
+      return {
+        buttonIndex,
+        kind: 'consumerControl',
+        code: (b2 << 8) | b3,
+        modifiers: emptyMods,
+        rawBytes,
+      }
+    }
+  }
+  if (b0 === 0x90) {
+    return { buttonIndex, kind: 'special', code: b1, modifiers: emptyMods, rawBytes }
+  }
+  if (b0 === 0x00) {
+    return { buttonIndex, kind: 'macro', code: b1, modifiers: emptyMods, rawBytes }
+  }
+  return { buttonIndex, kind: 'disabled', code: 0, modifiers: emptyMods, rawBytes }
+}
+
+export function encodeOnboardButtonBinding(
+  kind: OnboardButtonActionKind,
+  code: number,
+  modifiers: ModifierFlags,
+): [number, number, number, number] {
+  switch (kind) {
+    case 'mouseButton': {
+      const btn = Math.max(1, Math.min(16, code))
+      const mask = 1 << (btn - 1)
+      return [0x80, 0x01, (mask >> 8) & 0xff, mask & 0xff]
+    }
+    case 'keyboard':
+      return [0x80, 0x02, encodeModifiers(modifiers), code & 0xff]
+    case 'consumerControl':
+      return [0x80, 0x03, (code >> 8) & 0xff, code & 0xff]
+    case 'special':
+      return [0x90, code & 0xff, 0x00, 0x00]
+    case 'macro':
+      return [0x00, code & 0xff, 0x00, 0x00]
+    default:
+      return [0xff, 0xff, 0xff, 0xff]
+  }
+}
+
 export async function readOnboardState(
   transport: HidppTransport,
   deviceIndex: number,
@@ -870,7 +1379,15 @@ export async function readOnboardState(
     const info = await transport.sendV20(deviceIndex, onboard.index, 0x00, [0, 0, 0], {
       summary: 'OnboardProfiles::getInfo',
     })
+    const memoryModel = info[0] ?? 0
+    const profileFormat = info[1] ?? 0
+    const macroFormat = info[2] ?? 0
     const profileCount = Math.min(info[3] ?? 3, 5)
+    const profileCountOob = info[4] ?? 1
+    const buttonCount = Math.min(info[5] ?? 0, 16)
+    const sectorCount = info[6] ?? 0
+    const sectorSize = u16be(info, 7)
+
     const modeRes = await transport.sendV20(deviceIndex, onboard.index, 0x02, [0, 0, 0], {
       summary: 'OnboardProfiles::getMode',
     })
@@ -878,20 +1395,361 @@ export async function readOnboardState(
       summary: 'OnboardProfiles::getCurrentProfile',
     })
 
+    const supportsButtonWrite =
+      memoryModel === 1 &&
+      profileFormat >= 1 &&
+      profileFormat <= 5 &&
+      buttonCount > 0 &&
+      sectorSize >= 254 &&
+      sectorSize <= 512
+
     const profiles: OnboardProfileInfo[] = Array.from({ length: profileCount }, (_, idx) => ({
       index: idx + 1,
       name: `Onboard Profile ${idx + 1}`,
-      enabled: true,
+      enabled: idx === 0,
+      sector: idx + 1,
     }))
+
+    if (supportsButtonWrite) {
+      try {
+        let dirEntries: Array<{ index: number; sector: number; enabled: boolean }> = []
+        try {
+          const userDir = await readOnboardSector(
+            transport,
+            deviceIndex,
+            onboard.index,
+            ONBOARD_USER_DIRECTORY_SECTOR,
+            sectorSize,
+          )
+          if (isOnboardSectorValid(userDir, sectorSize)) {
+            dirEntries = parseOnboardDirectory(userDir, profileCount)
+          }
+        } catch {
+          // Some mice (e.g. G305) reject reading an unwritten user directory; fall back to ROM
+        }
+
+        if (dirEntries.length === 0) {
+          const romDir = await readOnboardSector(
+            transport,
+            deviceIndex,
+            onboard.index,
+            ONBOARD_ROM_DIRECTORY_SECTOR,
+            sectorSize,
+          )
+          dirEntries = parseOnboardDirectory(romDir, Math.max(profileCount, profileCountOob))
+        }
+
+        for (const entry of dirEntries) {
+          const slot = profiles.find((p) => p.index === entry.index)
+          if (slot) {
+            slot.enabled = entry.enabled
+            slot.sector = entry.sector
+          }
+        }
+
+        // Read UTF-16LE profile names for enabled profiles (formats 2-5)
+        if (profileFormat >= 2 && profileFormat <= 5) {
+          for (const slot of profiles) {
+            if (!slot.enabled || slot.sector === undefined) continue
+            try {
+              const nameBytes = new Uint8Array(ONBOARD_NAME_LEN)
+              for (let off = 0; off < ONBOARD_NAME_LEN; off += 16) {
+                const absOff = ONBOARD_NAME_OFFSET + off
+                const chunk = await transport.sendV20(
+                  deviceIndex,
+                  onboard.index,
+                  0x05,
+                  [
+                    (slot.sector >> 8) & 0xff,
+                    slot.sector & 0xff,
+                    (absOff >> 8) & 0xff,
+                    absOff & 0xff,
+                  ],
+                  {
+                    forceLong: true,
+                    summary: `OnboardProfiles::readName(p=${slot.index})`,
+                  },
+                )
+                nameBytes.set(chunk.subarray(0, 16), off)
+              }
+              const parsedName = decodeUtf16LeProfileName(nameBytes)
+              if (parsedName) {
+                slot.name = parsedName
+              }
+            } catch {
+              // Keep default profile label
+            }
+          }
+        }
+      } catch {
+        // Keep basic profile metadata if directory read fails
+      }
+    }
 
     return {
       mode: modeRes[0] === 2 ? 'host' : 'onboard',
       activeProfile: curRes[1] ? curRes[1] : null,
       profiles,
+      memoryModel,
+      profileFormat,
+      macroFormat,
+      profileCountOob,
+      buttonCount,
+      sectorCount,
+      sectorSize,
+      supportsButtonWrite,
     }
   } catch {
     return undefined
   }
+}
+
+async function readActiveOnboardProfileSector(
+  transport: HidppTransport,
+  deviceIndex: number,
+  featureIndex: number,
+  onboard: OnboardState,
+): Promise<{ activeProfileIndex: number; sectorData: Uint8Array; fromRom: boolean }> {
+  const sectorSize = onboard.sectorSize ?? 255
+  const activeProfileIndex =
+    onboard.activeProfile ?? onboard.profiles.find((p) => p.enabled)?.index ?? 1
+  const romSector =
+    ONBOARD_ROM_DIRECTORY_SECTOR +
+    Math.min(activeProfileIndex, Math.max(1, onboard.profileCountOob ?? 1))
+
+  // Prefer user flash sector if its CRC is valid; otherwise fall back to immutable factory ROM
+  try {
+    const userData = await readOnboardSector(
+      transport,
+      deviceIndex,
+      featureIndex,
+      activeProfileIndex,
+      sectorSize,
+    )
+    if (isOnboardSectorValid(userData, sectorSize)) {
+      return { activeProfileIndex, sectorData: userData, fromRom: false }
+    }
+  } catch {
+    // Fall through to factory ROM baseline
+  }
+
+  const romData = await readOnboardSector(
+    transport,
+    deviceIndex,
+    featureIndex,
+    romSector,
+    sectorSize,
+  )
+  return { activeProfileIndex, sectorData: romData, fromRom: true }
+}
+
+export async function readOnboardButtons(
+  transport: HidppTransport,
+  deviceIndex: number,
+  features: FeatureEntry[],
+  onboard: OnboardState,
+): Promise<ButtonMappingEntry[]> {
+  const feat = features.find((f) => f.id === FEATURE_IDS.ONBOARD_PROFILES)
+  if (!feat || !onboard.supportsButtonWrite || !onboard.buttonCount || !onboard.sectorSize) {
+    return []
+  }
+
+  try {
+    const { sectorData } = await readActiveOnboardProfileSector(
+      transport,
+      deviceIndex,
+      feat.index,
+      onboard,
+    )
+    const buttons: ButtonMappingEntry[] = []
+    for (let i = 0; i < onboard.buttonCount; i++) {
+      const slotMeta = ONBOARD_BUTTON_SLOTS[i] ?? {
+        cid: 0x8100 + i,
+        name: `Button ${i + 1}`,
+      }
+      const binding = decodeOnboardButtonBinding(i, sectorData)
+      buttons.push({
+        cid: slotMeta.cid,
+        name: slotMeta.name,
+        defaultTaskId: slotMeta.cid,
+        reprogrammable: true,
+        divertable: false,
+        group: 1,
+        groupMask: 0x01,
+        cidRemap: null,
+        onboardBinding: binding,
+      })
+    }
+    return buttons
+  } catch {
+    return []
+  }
+}
+
+async function ensureOnboardUserDirectoryEnabled(
+  transport: HidppTransport,
+  deviceIndex: number,
+  featureIndex: number,
+  onboard: OnboardState,
+  activeProfileIndex: number,
+): Promise<void> {
+  const sectorSize = onboard.sectorSize ?? 255
+  const profileCount = onboard.profiles.length
+
+  let existingDir: Uint8Array | null = null
+  try {
+    const candidate = await readOnboardSector(
+      transport,
+      deviceIndex,
+      featureIndex,
+      ONBOARD_USER_DIRECTORY_SECTOR,
+      sectorSize,
+    )
+    if (isOnboardSectorValid(candidate, sectorSize)) {
+      existingDir = candidate
+    }
+  } catch {
+    existingDir = null
+  }
+
+  if (existingDir) {
+    const entries = parseOnboardDirectory(existingDir, profileCount)
+    const activeEntry = entries.find((e) => e.sector === activeProfileIndex && e.enabled)
+    if (activeEntry) {
+      return
+    }
+  }
+
+  // Initialize or update the user directory sector (0x0000) to enable the written user profile
+  const alignedLen = Math.max(sectorSize, Math.ceil(sectorSize / 16) * 16)
+  const dir = new Uint8Array(alignedLen).fill(0xff)
+  let pos = 0
+  for (let i = 0; i < profileCount; i++) {
+    const profileIdx = i + 1
+    const wasEnabled = existingDir
+      ? parseOnboardDirectory(existingDir, profileCount).some(
+          (e) => e.sector === profileIdx && e.enabled,
+        )
+      : false
+    dir[pos++] = 0x00
+    dir[pos++] = profileIdx & 0xff
+    dir[pos++] = profileIdx === activeProfileIndex || wasEnabled ? 0x01 : 0x00
+    dir[pos++] = 0x00
+  }
+  dir[pos++] = 0xff
+  dir[pos++] = 0xff
+  dir[pos++] = 0x00
+  dir[pos++] = 0x00
+
+  await writeOnboardSector(
+    transport,
+    deviceIndex,
+    featureIndex,
+    ONBOARD_USER_DIRECTORY_SECTOR,
+    sectorSize,
+    dir,
+  )
+}
+
+export async function writeOnboardButtonBinding(
+  transport: HidppTransport,
+  deviceIndex: number,
+  features: FeatureEntry[],
+  onboard: OnboardState,
+  buttonIndex: number,
+  rawAction: [number, number, number, number],
+): Promise<OnboardButtonBinding> {
+  const feat = features.find((f) => f.id === FEATURE_IDS.ONBOARD_PROFILES)
+  if (!feat || !onboard.supportsButtonWrite || !onboard.buttonCount || !onboard.sectorSize) {
+    throw new Error('Device onboard profile format is not supported for button writes')
+  }
+  if (buttonIndex < 0 || buttonIndex >= onboard.buttonCount) {
+    throw new Error(`Button index ${buttonIndex} out of range`)
+  }
+
+  const sectorSize = onboard.sectorSize
+  const { activeProfileIndex, sectorData } = await readActiveOnboardProfileSector(
+    transport,
+    deviceIndex,
+    feat.index,
+    onboard,
+  )
+
+  const patched = new Uint8Array(sectorData)
+  const offset = ONBOARD_BUTTONS_OFFSET + buttonIndex * 4
+  patched[offset] = rawAction[0]
+  patched[offset + 1] = rawAction[1]
+  patched[offset + 2] = rawAction[2]
+  patched[offset + 3] = rawAction[3]
+
+  // Write ONLY the user profile sector (never ROM 0x0100+) with recomputed CRC-16-CCITT
+  await writeOnboardSector(
+    transport,
+    deviceIndex,
+    feat.index,
+    activeProfileIndex,
+    sectorSize,
+    patched,
+  )
+
+  await ensureOnboardUserDirectoryEnabled(
+    transport,
+    deviceIndex,
+    feat.index,
+    onboard,
+    activeProfileIndex,
+  )
+
+  // Re-activate profile so firmware immediately reloads the updated binding into active RAM
+  if (onboard.mode === 'onboard') {
+    await writeOnboardProfile(transport, deviceIndex, features, activeProfileIndex)
+  }
+
+  return decodeOnboardButtonBinding(buttonIndex, patched)
+}
+
+export async function resetOnboardButtonBinding(
+  transport: HidppTransport,
+  deviceIndex: number,
+  features: FeatureEntry[],
+  onboard: OnboardState,
+  buttonIndex: number,
+): Promise<OnboardButtonBinding> {
+  const feat = features.find((f) => f.id === FEATURE_IDS.ONBOARD_PROFILES)
+  if (!feat || !onboard.supportsButtonWrite || !onboard.buttonCount || !onboard.sectorSize) {
+    throw new Error('Device onboard profile format is not supported for button reset')
+  }
+
+  const activeProfileIndex =
+    onboard.activeProfile ?? onboard.profiles.find((p) => p.enabled)?.index ?? 1
+  const romSector =
+    ONBOARD_ROM_DIRECTORY_SECTOR +
+    Math.min(activeProfileIndex, Math.max(1, onboard.profileCountOob ?? 1))
+
+  // Read the factory default 4 bytes directly from the device's immutable ROM profile
+  const romData = await readOnboardSector(
+    transport,
+    deviceIndex,
+    feat.index,
+    romSector,
+    onboard.sectorSize,
+  )
+  const offset = ONBOARD_BUTTONS_OFFSET + buttonIndex * 4
+  const defaultAction: [number, number, number, number] = [
+    romData[offset] ?? 0xff,
+    romData[offset + 1] ?? 0xff,
+    romData[offset + 2] ?? 0xff,
+    romData[offset + 3] ?? 0xff,
+  ]
+
+  return writeOnboardButtonBinding(
+    transport,
+    deviceIndex,
+    features,
+    onboard,
+    buttonIndex,
+    defaultAction,
+  )
 }
 
 export async function writeOnboardMode(
