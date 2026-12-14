@@ -1,0 +1,67 @@
+{
+  "id": "/",
+  "name": "OpenLogiWeb — Logitech HID++ Configurator",
+  "short_name": "OpenLogiWeb",
+  "description": "Zero-download browser studio to configure Logitech DPI, LIGHTSYNC RGB lighting, polling rate, onboard profiles, and button mappings via WebHID and HID++ 2.0.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0d13",
+  "theme_color": "#3b63f6",
+  "categories": ["utilities", "productivity", "developer"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Live Hardware Studio",
+      "short_name": "Live Hardware",
+      "description": "Connect and configure physical Logitech devices over WebHID.",
+      "url": "/",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Virtual Lab",
+      "short_name": "Virtual Lab",
+      "description": "Explore and test simulated Logitech hardware without a physical device.",
+      "url": "/emulate",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

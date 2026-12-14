@@ -1,0 +1,93 @@
+# OpenLogiWeb — Full Technical Reference
+
+> OpenLogiWeb (https://openlogiweb.josu.com.ar) is an open-source, zero-download web application for configuring Logitech HID++ 2.0 peripherals directly in the browser using the WebHID API.
+
+## Overview
+
+OpenLogiWeb eliminates the need to install heavy proprietary software suites (such as Logitech G HUB or Logi Options+) to adjust everyday hardware settings on Logitech mice, keyboards, and headsets. All hardware communication happens locally inside the user's browser over WebHID — no backend server receives hardware telemetry, device serials, or button configurations.
+
+- **Production URL**: https://openlogiweb.josu.com.ar
+- **Virtual Lab URL**: https://openlogiweb.josu.com.ar/emulate
+- **Source Code**: https://github.com/josu-dev/openlogiweb
+- **License**: MIT
+
+---
+
+## Routes & Modes
+
+### 1. Live Hardware Studio (`https://openlogiweb.josu.com.ar/`)
+Connect real Logitech peripherals via the browser's WebHID permission picker. OpenLogiWeb automatically enumerates direct USB/Bluetooth devices as well as paired wireless slots on multi-device Logitech receivers (Bolt, Unifying, Lightspeed, Nano), probes HID++ 2.0 feature tables, and exposes hardware controls matching the connected device's actual capabilities.
+
+### 2. Virtual Lab (`https://openlogiweb.josu.com.ar/emulate`)
+A browser-based hardware emulator preloaded with realistic simulated Logitech devices. Anyone — including users on Safari, Firefox, or mobile devices without WebHID — can explore the 3D hardware studio, adjust DPI stages, preview LIGHTSYNC RGB zones, remap buttons, and inspect simulated HID++ wire traffic.
+
+---
+
+## Core Features
+
+- **DPI & Sensor Performance**: Configure active DPI levels, per-stage values, independent X/Y DPI (when supported by hardware), report polling rate, and onboard memory profiles.
+- **LIGHTSYNC RGB Control**: Configure per-zone RGB LEDs with `fixed`, `breathing`, `cycling`, `wave`, and `off` modes, complete with live emissive lighting rendered on the 3D model.
+- **Button Remapping**: Inspect hardware Control IDs (CIDs), click buttons directly on the 3D device model or list, rebind to mouse buttons, keyboard shortcuts, or media controls, and reset individual mappings.
+- **Interactive 3D Hardware Viewer**: Real-time Three.js renderer with factory Logitech colorways, orbit/zoom controls, camera presets, clickable button selection, and live RGB sync.
+- **HID++ Wire Diagnostics**: Real-time log of outgoing and incoming HID++ packets, discovered HID++ 2.0 feature IDs, battery level/charging telemetry, and copyable Linux `udev` rules.
+
+---
+
+## Supported Transports & Receivers
+
+OpenLogiWeb communicates over Logitech vendor HID collections (`vendorId: 0x046d`, usage pages `0xff00` and `0xff43`) using HID++ 2.0 short (7-byte), long (20-byte), and very-long (64-byte) reports.
+
+Recognized wireless receivers include:
+- **Logi Bolt Receiver** (`0xc548`)
+- **Logitech Unifying Receivers** (`0xc52b`, `0xc532`)
+- **Logitech Lightspeed Receivers** (`0xc539`, `0xc53a` POWERPLAY, `0xc53d`, `0xc53f`, `0xc541`, `0xc545`, `0xc547`, `0xc54d`)
+- **Logitech Nano Receivers** (`0xc534`, `0xc537`, `0xc53e`)
+- Direct **USB** wired devices and **Bluetooth / BLE** HID++ devices
+
+---
+
+## Supported Devices & 3D Studio Models
+
+Any Logitech device speaking HID++ 2.0 over a supported WebHID vendor collection can be probed and configured dynamically based on its reported HID++ feature set (such as Adjustable DPI `0x2201`, Reprogrammable Controls V4 `0x1b04`, Persistent Remappable Action `0x1c00`, LED / RGB Effects, Unified Battery `0x1004`, Battery Status `0x1000`, SmartShift `0x2110`/`0x2111`, HiRes Wheel `0x2121`, and Onboard Profiles).
+
+Dedicated 3D studio models and official colorways are included for:
+- **Mice**: Logitech G PRO X SUPERLIGHT, G502 X LIGHTSPEED / G502 X PLUS LIGHTSPEED, G502 HERO, G502 LIGHTSPEED, G703 LIGHTSPEED HERO, G604 LIGHTSPEED, G203 LIGHTSYNC, G305 LIGHTSPEED, plus a procedural MX Master 3S fallback.
+- **Keyboards**: Logitech G915 X LIGHTSPEED, G915 TKL LIGHTSPEED, G512 / G513 Carbon RGB.
+- **Headsets**: Logitech G435 LIGHTSPEED.
+
+---
+
+## Browser & Operating System Requirements
+
+- **Live Hardware Mode (`/`)**: Requires a browser supporting the WebHID API over HTTPS (Google Chrome, Microsoft Edge, Brave, Opera, Vivaldi, or other Chromium-based desktop browsers).
+- **Virtual Lab Mode (`/emulate`)**: Works in any modern browser with WebGL support (including Firefox and Safari).
+- **Linux `udev` Permissions**: On Linux, Chromium needs read/write access to Logitech `hidraw` nodes (`0x046d`). Users can grant user-session access without running as root using:
+
+```bash
+echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="*:046D:*", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-openlogi-web.rules && sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+---
+
+## Frequently Asked Questions
+
+**Does OpenLogiWeb replace Logitech G HUB or Logi Options+?**
+For core hardware settings — DPI, polling rate, onboard profiles, LIGHTSYNC RGB lighting, battery monitoring, and button remapping — OpenLogiWeb lets you configure supported Logitech devices directly from a browser tab with zero installation, including on Linux where official Logitech software is unavailable.
+
+**Is OpenLogiWeb safe and private?**
+Yes. OpenLogiWeb is open-source (MIT license) and uses the browser's built-in WebHID permission prompt so you explicitly choose which device to grant access to. All HID++ communication happens locally between your browser and your peripheral.
+
+**Can I try OpenLogiWeb without plugging in a Logitech device?**
+Yes. Visit https://openlogiweb.josu.com.ar/emulate to test the complete studio interface with simulated Logitech mice, keyboards, and headsets.
+
+**Why does Linux require a `udev` rule?**
+Linux restricts raw HID (`/dev/hidraw*`) access to root by default for security. Adding a `uaccess` rule for Logitech's USB Vendor ID (`046d`) allows your desktop user session in Chrome/Edge/Brave to open HID++ vendor collections safely.
+
+---
+
+## Tech Stack
+
+- React 19, TypeScript, TanStack Start, TanStack Router, TanStack Query, TanStack Form
+- Tailwind CSS v4, shadcn/ui (Radix UI), Three.js
+- WebHID API & custom HID++ 2.0 protocol transport

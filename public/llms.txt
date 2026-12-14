@@ -1,0 +1,29 @@
+# OpenLogiWeb
+
+> Open-source, zero-download browser configurator for Logitech HID++ 2.0 mice, keyboards, and headsets powered by WebHID — configure DPI, LIGHTSYNC RGB lighting, polling rate, onboard profiles, and button mappings directly from Chromium-based browsers on Windows, macOS, and Linux.
+
+OpenLogiWeb talks directly to Logitech peripherals locally in your browser using the WebHID API and a custom HID++ 2.0 transport. No desktop installer, background daemon, account login, or cloud sync is required, making it a lightweight cross-platform alternative to Logitech G HUB and Logi Options+.
+
+## Pages
+
+- [Live Hardware Studio](https://openlogiweb.josu.com.ar/): Connect physical Logitech devices via USB, Logi Bolt, Unifying, Lightspeed, Nano receivers, or Bluetooth/BLE and configure settings in real time.
+- [Virtual Lab (Emulation Mode)](https://openlogiweb.josu.com.ar/emulate): Test the full 3D configurator, DPI tuning, LIGHTSYNC RGB effects, button remapping, and HID++ wire diagnostics with simulated Logitech devices — no physical hardware required.
+
+## Core Capabilities
+
+- **WebHID & HID++ 2.0 Transport**: Direct browser-to-hardware communication over Logitech vendor HID usage pages (`0xff00` and `0xff43`), with live short, long, and very-long HID++ packet exchange.
+- **Sensor & Performance**: Adjust DPI presets (including independent X/Y DPI and lift-off distance where supported), USB/wireless report polling rate, and onboard memory profiles.
+- **LIGHTSYNC RGB Lighting**: Control per-zone lighting effects (`fixed`, `breathing`, `cycling`, `wave`, or off) with real-time 3D preview.
+- **Programmable Button Remapping**: Rebind hardware controls to mouse actions, keyboard shortcuts, or media keys, with one-click reset.
+- **Interactive 3D Hardware Studio**: Three.js hardware viewer featuring official Logitech colorways, clickable button highlights, camera presets, and live RGB emissive previews.
+- **Wire Diagnostics & Linux Setup**: Live HID++ packet inspector, enumerated HID++ feature table, battery telemetry, and one-click copyable Linux `udev` rules (`0x046d`).
+
+## Requirements
+
+- **Browser**: Any WebHID-capable Chromium browser (Chrome, Edge, Brave, Opera, Vivaldi, Arc). Non-WebHID browsers can still explore the Virtual Lab at `/emulate`.
+- **Operating Systems**: Windows, macOS, ChromeOS, and Linux (Linux requires `hidraw` `uaccess` permissions for vendor ID `0x046d`).
+
+## Optional
+
+- [Full Technical Reference](https://openlogiweb.josu.com.ar/llms-full.txt): Complete documentation of supported HID++ 2.0 features, Logitech receivers, device models, architecture, Linux `udev` rules, and FAQs.
+- [GitHub Repository](https://github.com/josu-dev/openlogiweb): MIT-licensed source code, issue tracker, and local development instructions.
