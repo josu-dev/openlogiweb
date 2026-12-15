@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 
+import { cloudflare } from '@cloudflare/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import { devtools } from '@tanstack/devtools-vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
@@ -23,7 +24,14 @@ const config = defineConfig({
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
   },
   resolve: { tsconfigPaths: true },
-  plugins: [basicSsl(), devtools(), tailwindcss(), tanstackStart(), viteReact()],
+  plugins: [
+    basicSsl(),
+    devtools(),
+    cloudflare({ viteEnvironment: { name: 'ssr' } }),
+    tailwindcss(),
+    tanstackStart(),
+    viteReact(),
+  ],
 })
 
 export default config

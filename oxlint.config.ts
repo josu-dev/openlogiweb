@@ -43,6 +43,8 @@ export default defineConfig({
     'dist/**',
     'dist-ssr/**',
     '.tanstack/**',
+    '.cloudflare/**',
+    '.wrangler/**',
     '.output/**',
     '.nitro/**',
     'src/routeTree.gen.ts',
