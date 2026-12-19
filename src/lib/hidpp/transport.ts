@@ -30,16 +30,28 @@ export class HidppOpenError extends HidppError {
   }
 }
 
-interface PendingRequest {
-  deviceIndex: number
-  matchAnyDeviceIndex?: boolean
-  featureIndex: number
-  functionId: number
-  swId: number
-  resolve: (result: { deviceIndex: number; payload: Uint8Array }) => void
-  reject: (err: Error) => void
-  timer: ReturnType<typeof setTimeout>
-}
+type PendingRequest =
+  | {
+      kind: 'v20'
+      deviceIndex: number
+      matchAnyDeviceIndex?: boolean
+      featureIndex: number
+      functionId: number
+      swId: number
+      resolve: (result: { deviceIndex: number; payload: Uint8Array }) => void
+      reject: (err: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  | {
+      kind: 'v10'
+      deviceIndex: number
+      subId: number
+      registerAddress: number
+      echoByte?: number
+      resolve: (result: { deviceIndex: number; payload: Uint8Array }) => void
+      reject: (err: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
 
 export type PacketListener = (entry: PacketLogEntry) => void
 
@@ -208,6 +220,7 @@ export class HidppTransport {
       }, timeoutMs)
 
       const req: PendingRequest = {
+        kind: 'v20',
         deviceIndex,
         matchAnyDeviceIndex: options?.matchAnyDeviceIndex,
         featureIndex,
@@ -241,6 +254,95 @@ export class HidppTransport {
     })
   }
 
+  /**
+   * Sends a HID++ 1.0 RAP register read (0x81 short or 0x83 long) and awaits the correlated reply.
+   */
+  async readRegisterV10(
+    deviceIndex: number,
+    registerAddress: number,
+    params: number[] = [],
+    options?: { long?: boolean; echoByte?: number; timeoutMs?: number; summary?: string },
+  ): Promise<Uint8Array> {
+    const run = () => this.readRegisterV10Unqueued(deviceIndex, registerAddress, params, options)
+    const next = this.txQueue.then(run, run)
+    this.txQueue = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  private async readRegisterV10Unqueued(
+    deviceIndex: number,
+    registerAddress: number,
+    params: number[] = [],
+    options?: { long?: boolean; echoByte?: number; timeoutMs?: number; summary?: string },
+  ): Promise<Uint8Array> {
+    const subId = options?.long ? 0x83 : 0x81
+    const useLong = !this.supportsShort && this.supportsLong
+    const reportId = useLong ? LONG_REPORT_ID : SHORT_REPORT_ID
+    const payloadLen = useLong ? LONG_PAYLOAD_LEN : SHORT_PAYLOAD_LEN
+    const buffer = new Uint8Array(payloadLen)
+
+    buffer[0] = deviceIndex & 0xff
+    buffer[1] = subId
+    buffer[2] = registerAddress & 0xff
+
+    for (let i = 0; i < Math.min(params.length, payloadLen - 3); i++) {
+      buffer[3 + i] = params[i] & 0xff
+    }
+
+    const timeoutMs = options?.timeoutMs ?? 450
+
+    const res = await new Promise<{ deviceIndex: number; payload: Uint8Array }>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          const idx = this.pending.indexOf(req)
+          if (idx !== -1) this.pending.splice(idx, 1)
+          reject(
+            new HidppError(
+              `HID++ 1.0 timeout (dev=0x${deviceIndex.toString(16)}, sub=0x${subId.toString(16)}, reg=0x${registerAddress.toString(16)})`,
+            ),
+          )
+        }, timeoutMs)
+
+        const req: PendingRequest = {
+          kind: 'v10',
+          deviceIndex,
+          subId,
+          registerAddress: registerAddress & 0xff,
+          echoByte: options?.echoByte,
+          resolve,
+          reject,
+          timer,
+        }
+
+        this.pending.push(req)
+
+        this.emitPacket(
+          'tx',
+          reportId,
+          buffer,
+          options?.summary ??
+            `HID++ 1.0 read reg 0x${registerAddress.toString(16).padStart(2, '0')} (dev 0x${deviceIndex.toString(16).padStart(2, '0')})`,
+        )
+
+        this.device.sendReport(reportId, buffer).catch((err: unknown) => {
+          const idx = this.pending.indexOf(req)
+          if (idx !== -1) this.pending.splice(idx, 1)
+          clearTimeout(timer)
+          reject(
+            err instanceof Error
+              ? new HidppError(`WebHID sendReport failed: ${err.message}`)
+              : new HidppError('WebHID sendReport failed'),
+          )
+        })
+      },
+    )
+
+    return res.payload
+  }
+
   private handleInputReport(event: HIDInputReportEvent): void {
     const { reportId, data } = event
     if (reportId !== SHORT_REPORT_ID && reportId !== LONG_REPORT_ID) {
@@ -271,6 +373,7 @@ export class HidppTransport {
 
       const matchIdx = this.pending.findIndex(
         (r) =>
+          r.kind === 'v20' &&
           (r.matchAnyDeviceIndex || r.deviceIndex === deviceIndex) &&
           r.featureIndex === errFeature &&
           r.functionId === errFn &&
@@ -302,13 +405,19 @@ export class HidppTransport {
 
       this.emitPacket('rx', reportId, bytes, `HID++ 1.0 Error: ${errLabel}`)
 
-      const matchIdx = this.pending.findIndex(
-        (r) =>
+      const matchIdx = this.pending.findIndex((r) => {
+        if (r.kind === 'v10') {
+          return (
+            r.deviceIndex === deviceIndex && r.subId === errSubId && r.registerAddress === errReg
+          )
+        }
+        return (
           (r.matchAnyDeviceIndex || r.deviceIndex === deviceIndex) &&
           r.featureIndex === errSubId &&
           r.functionId === errFn &&
-          r.swId === errSw,
-      )
+          r.swId === errSw
+        )
+      })
       if (matchIdx !== -1) {
         const [req] = this.pending.splice(matchIdx, 1)
         clearTimeout(req.timer)
@@ -317,11 +426,40 @@ export class HidppTransport {
       return
     }
 
+    // HID++ 1.0 RAP register reply (0x81 GetRegister / 0x83 GetLongRegister)
+    const v10MatchIdx = this.pending.findIndex(
+      (r) =>
+        r.kind === 'v10' &&
+        r.deviceIndex === deviceIndex &&
+        r.subId === subOrFeature &&
+        r.registerAddress === funcSw &&
+        (r.echoByte === undefined || bytes[3] === r.echoByte),
+    )
+
+    if (v10MatchIdx !== -1) {
+      const [req] = this.pending.splice(v10MatchIdx, 1)
+      clearTimeout(req.timer)
+
+      const extended = new Uint8Array(16)
+      extended.set(bytes.slice(3, Math.min(bytes.length, 19)))
+
+      this.emitPacket(
+        'rx',
+        reportId,
+        bytes,
+        `HID++ 1.0 reply dev 0x${deviceIndex.toString(16).padStart(2, '0')} · reg 0x${funcSw.toString(16).padStart(2, '0')}`,
+      )
+
+      req.resolve({ deviceIndex, payload: extended })
+      return
+    }
+
     const functionId = (funcSw >> 4) & 0x0f
     const swId = funcSw & 0x0f
 
     const matchIdx = this.pending.findIndex(
       (r) =>
+        r.kind === 'v20' &&
         (r.matchAnyDeviceIndex || r.deviceIndex === deviceIndex) &&
         r.featureIndex === subOrFeature &&
         r.functionId === functionId &&

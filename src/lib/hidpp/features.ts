@@ -1,4 +1,10 @@
-import { CONTROL_ID_NAMES, DEVICE_TYPE_NAMES, FEATURE_IDS, KNOWN_FEATURE_NAMES } from './constants'
+import {
+  CONTROL_ID_NAMES,
+  DEVICE_TYPE_NAMES,
+  FEATURE_IDS,
+  KNOWN_FEATURE_NAMES,
+  RECEIVER_DEVICE_INDEX,
+} from './constants'
 import type { HidppTransport } from './transport'
 import type {
   BatteryInfo,
@@ -171,27 +177,112 @@ export async function readDeviceNameAndType(
   return { name, kind, isReceiver }
 }
 
+export interface ReceiverSlotBounds {
+  /** Number of currently paired devices reported by HID++ 1.0 Register::Connections (0x02) */
+  pairingCount?: number
+  /** Maximum pairing slots reported by HID++ 1.0 Register::ReceiverInfo (0xB5/0x03) */
+  maxSlots?: number
+}
+
+/**
+ * Queries a Logitech receiver's HID++ 1.0 registers to learn its actual slot capacity and
+ * active pairing count before pinging device slots, avoiding spurious ResourceError (0x08)
+ * probes against empty slots on 1- or 2-device Lightspeed/Nano receivers.
+ */
+export async function readReceiverSlotBounds(
+  transport: HidppTransport,
+  brand: 'Bolt' | 'Unifying' | 'Lightspeed' | 'Nano',
+): Promise<ReceiverSlotBounds> {
+  const bounds: ReceiverSlotBounds = {}
+
+  try {
+    // HID++ 1.0 Register::Connections (0x02): payload[1] = count of paired devices
+    const conn = await transport.readRegisterV10(RECEIVER_DEVICE_INDEX, 0x02, [0, 0, 0], {
+      timeoutMs: 350,
+      summary: 'Receiver::getPairingCount',
+    })
+    const count = conn[1]
+    if (typeof count === 'number' && count <= 6) {
+      bounds.pairingCount = count
+    }
+  } catch {
+    // Fall back to static receiver metadata if the receiver rejects 0x81 0x02
+  }
+
+  if (brand !== 'Bolt') {
+    try {
+      // HID++ 1.0 Register::ReceiverInfo (0xB5) sub-register 0x03: payload[6] = pairing_slots
+      const info = await transport.readRegisterV10(RECEIVER_DEVICE_INDEX, 0xb5, [0x03, 0, 0], {
+        long: true,
+        echoByte: 0x03,
+        timeoutMs: 350,
+        summary: 'Receiver::getInfo',
+      })
+      const slots = info[6]
+      if (typeof slots === 'number' && slots >= 1 && slots <= 6) {
+        bounds.maxSlots = slots
+      }
+    } catch {
+      // Some older Nano receivers (e.g. 0xC534) omit 0xB5/0x03; fall back cleanly
+    }
+  }
+
+  return bounds
+}
+
+export interface DeviceInfoMetadata {
+  unitId?: string
+  /** Primary non-zero 16-bit product/model ID (WPID/PID) from 0x0003 bytes 7..13 */
+  modelId?: number
+  /** All non-zero 16-bit model IDs declared in 0x0003 bytes 7..13 (up to 3 transports) */
+  modelIds: number[]
+  extendedModelId?: number
+}
+
+export async function readDeviceInfo(
+  transport: HidppTransport,
+  deviceIndex: number,
+  features: FeatureEntry[],
+): Promise<DeviceInfoMetadata> {
+  const info = features.find((f) => f.id === FEATURE_IDS.DEVICE_INFORMATION)
+  if (!info) return { modelIds: [] }
+  try {
+    // 0x0003 getDeviceInfo:
+    //   byte 0: entityCount
+    //   bytes 1..5: 4-byte hardware unitId
+    //   bytes 5..7: transport bitmask (byte 6: bit 3 USB, bit 2 eQuad, bit 1 BTLE, bit 0 BT)
+    //   bytes 7..13: three big-endian u16 modelIds (application PIDs / WPIDs per transport)
+    //   byte 13: extendedModelId
+    const res = await transport.sendV20(deviceIndex, info.index, 0x00, [0, 0, 0], {
+      summary: 'DeviceInformation::getDeviceInfo',
+    })
+    const unitBytes = res.slice(1, 5)
+    const unitId = unitBytes.every((b) => b === 0)
+      ? undefined
+      : Array.from(unitBytes)
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+          .toUpperCase()
+
+    const modelIds = [u16be(res, 7), u16be(res, 9), u16be(res, 11)].filter((id) => id !== 0)
+    return {
+      unitId,
+      modelId: modelIds[0],
+      modelIds,
+      extendedModelId: res[13],
+    }
+  } catch {
+    return { modelIds: [] }
+  }
+}
+
 export async function readUnitId(
   transport: HidppTransport,
   deviceIndex: number,
   features: FeatureEntry[],
 ): Promise<string | undefined> {
-  const info = features.find((f) => f.id === FEATURE_IDS.DEVICE_INFORMATION)
-  if (!info) return undefined
-  try {
-    // 0x0003 getDeviceInfo: bytes 1..5 carry the 4-byte hardware unitId
-    const res = await transport.sendV20(deviceIndex, info.index, 0x00, [0, 0, 0], {
-      summary: 'DeviceInformation::getDeviceInfo (unitId)',
-    })
-    const unitBytes = res.slice(1, 5)
-    if (unitBytes.every((b) => b === 0)) return undefined
-    return Array.from(unitBytes)
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('')
-      .toUpperCase()
-  } catch {
-    return undefined
-  }
+  const info = await readDeviceInfo(transport, deviceIndex, features)
+  return info.unitId
 }
 
 /**

@@ -22,6 +22,9 @@ export function DiagnosticsPanel({ device }: DiagnosticsPanelProps) {
     const header = [
       `Device: ${device.name}`,
       `PID: 0x${device.productId.toString(16).padStart(4, '0')}`,
+      device.receiverProductId && device.receiverProductId !== device.productId
+        ? `Receiver PID: 0x${device.receiverProductId.toString(16).padStart(4, '0')}`
+        : null,
       device.unitId ? `UID: ${device.unitId}` : null,
       `Protocol: ${device.protocolVersion}`,
       `Transport: ${device.transport}`,

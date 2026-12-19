@@ -1,4 +1,11 @@
-export type DeviceKind = 'mouse' | 'keyboard' | 'trackball' | 'touchpad' | 'headset' | 'other'
+export type DeviceKind =
+  | 'mouse'
+  | 'keyboard'
+  | 'trackball'
+  | 'touchpad'
+  | 'headset'
+  | 'camera'
+  | 'other'
 export type TransportKind =
   | 'usb'
   | 'receiver-bolt'
@@ -146,7 +153,12 @@ export interface OpenLogiDevice {
   kind: DeviceKind
   transport: TransportKind
   isDemo: boolean
+  /** Device product/model ID (prefers 0x0003 modelId/WPID over receiver USB PID) */
   productId: number
+  /** All non-zero 16-bit model IDs reported by 0x0003 DeviceInformation */
+  modelIds?: number[]
+  /** USB PID of the receiver when connected through a Bolt/Unifying/Lightspeed/Nano receiver */
+  receiverProductId?: number
   deviceIndex: number
   protocolVersion: string
   receiverName?: string

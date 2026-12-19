@@ -43,7 +43,7 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
       { name: 'application-name', content: SITE_NAME },
       { name: 'color-scheme', content: 'light dark' },
       { name: 'robots', content: 'index, follow, max-image-preview:large, max-snippet:-1' },
-      { name: 'apple-mobile-web-app-capable', content: 'yes' },
+      { name: 'mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-title', content: SITE_NAME },
       { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
       { property: 'og:type', content: 'website' },

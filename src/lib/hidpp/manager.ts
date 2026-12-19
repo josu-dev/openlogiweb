@@ -16,13 +16,14 @@ import {
   pingHidpp20,
   readBattery,
   readButtons,
+  readDeviceInfo,
   readDeviceNameAndType,
   readDpiState,
   readOnboardButtons,
   readOnboardState,
+  readReceiverSlotBounds,
   readReportRate,
   readRgbState,
-  readUnitId,
   resetOnboardButtonBinding,
   resetPersistentButtonAction,
   writeCidHardwareRemap,
@@ -511,13 +512,26 @@ class OpenLogiManager {
       await transport.open()
     }
 
+    const receiverBounds = receiverMeta
+      ? await readReceiverSlotBounds(transport, receiverMeta.brand)
+      : undefined
+    const effectiveMaxSlots = receiverMeta ? (receiverBounds?.maxSlots ?? receiverMeta.slots) : 0
+    const expectedPairings = receiverBounds?.pairingCount
+
     const candidateIndices = receiverMeta
-      ? Array.from({ length: receiverMeta.slots }, (_, idx) => idx + 1)
+      ? expectedPairings === 0
+        ? []
+        : Array.from({ length: effectiveMaxSlots }, (_, idx) => idx + 1)
       : [DIRECT_DEVICE_INDEX, 1, 2, 3, 4, 5, 6]
 
     const found: OpenLogiDevice[] = []
     const seenIndices = new Set<number>()
     const sleepingSlots: number[] = []
+    let matchedReceiverDevices = 0
+
+    const shouldStopProbing = (): boolean =>
+      !receiverMeta ||
+      (expectedPairings !== undefined && matchedReceiverDevices >= expectedPairings)
 
     for (const candidateIndex of candidateIndices) {
       const ping = await pingHidpp20(transport, candidateIndex, {
@@ -542,8 +556,8 @@ class OpenLogiManager {
         continue
       }
 
-      const [unitId, battery, dpi, rgb, buttonInfo, onboard, reportRate] = await Promise.all([
-        readUnitId(transport, deviceIndex, features),
+      const [deviceInfo, battery, dpi, rgb, buttonInfo, onboard, reportRate] = await Promise.all([
+        readDeviceInfo(transport, deviceIndex, features),
         readBattery(transport, deviceIndex, features),
         readDpiState(transport, deviceIndex, features),
         readRgbState(transport, deviceIndex, features),
@@ -551,6 +565,7 @@ class OpenLogiManager {
         readOnboardState(transport, deviceIndex, features),
         readReportRate(transport, deviceIndex, features),
       ])
+      const unitId = deviceInfo.unitId
 
       const resolvedButtons =
         buttonInfo.buttons.length > 0
@@ -577,6 +592,10 @@ class OpenLogiManager {
         continue
       }
 
+      if (receiverMeta) {
+        matchedReceiverDevices += 1
+      }
+
       const transportKind: TransportKind = receiverMeta
         ? receiverMeta.brand === 'Bolt'
           ? 'receiver-bolt'
@@ -587,21 +606,26 @@ class OpenLogiManager {
           ? 'bluetooth'
           : 'usb'
 
-      const knownPid = KNOWN_GAMING_PIDS[hidDevice.productId]
+      const matchedKnownModelId = deviceInfo.modelIds.find((pid) => pid in KNOWN_GAMING_PIDS)
+      const resolvedProductId = matchedKnownModelId ?? deviceInfo.modelId ?? hidDevice.productId
+      const knownPid =
+        matchedKnownModelId !== undefined
+          ? KNOWN_GAMING_PIDS[matchedKnownModelId]
+          : KNOWN_GAMING_PIDS[hidDevice.productId]
       const resolvedName =
         identity.name ||
         knownPid?.name ||
         hidDevice.productName ||
-        `Logitech Device (0x${hidDevice.productId.toString(16)})`
+        `Logitech Device (0x${resolvedProductId.toString(16)})`
 
       const resolvedKind = identity.kind !== 'other' ? identity.kind : (knownPid?.kind ?? 'other')
 
       const id = unitId
         ? `hid-unit-${unitId}`
-        : `hid-${hidDevice.productId.toString(16)}-slot-${deviceIndex}`
+        : `hid-${resolvedProductId.toString(16)}-slot-${deviceIndex}`
 
       if (options?.skipDismissed && this.dismissedLiveIds.has(id)) {
-        if (!receiverMeta) break
+        if (shouldStopProbing()) break
         continue
       }
 
@@ -612,7 +636,9 @@ class OpenLogiManager {
         kind: resolvedKind,
         transport: transportKind,
         isDemo: false,
-        productId: hidDevice.productId,
+        productId: resolvedProductId,
+        modelIds: deviceInfo.modelIds.length > 0 ? deviceInfo.modelIds : undefined,
+        receiverProductId: receiverMeta ? hidDevice.productId : undefined,
         deviceIndex,
         protocolVersion,
         receiverName: receiverMeta?.name,
@@ -645,7 +671,7 @@ class OpenLogiManager {
         if (sameHidDevice ? incomingScore < existingScore : existingScore >= incomingScore) {
           // Keep existing preferred/richer binding (e.g. receiver route beats Linux DJ child)
           found.push(structuredClone(dupBinding.device))
-          if (!receiverMeta) break
+          if (shouldStopProbing()) break
           continue
         }
 
@@ -656,15 +682,15 @@ class OpenLogiManager {
           await this.releaseTransportIfUnused(dupBinding.transport)
         }
         found.push(structuredClone(openLogiDevice))
-        if (!receiverMeta) break
+        if (shouldStopProbing()) break
         continue
       }
 
       this.liveBindings.set(id, { transport, device: openLogiDevice })
       found.push(structuredClone(openLogiDevice))
 
-      // Non-receiver handles (direct USB/BT or Linux logitech-hidpp child nodes) represent a single device
-      if (!receiverMeta) break
+      // Stop once we've probed a non-receiver handle or accounted for every paired slot on the receiver
+      if (shouldStopProbing()) break
     }
 
     if (!existingTransport) {

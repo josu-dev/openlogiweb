@@ -927,6 +927,12 @@ export const MODEL_CATALOG: Record<string, ModelSpec> = {
   },
 }
 
+function hasDevicePid(device: OpenLogiDevice, ...pids: number[]): boolean {
+  if (pids.includes(device.productId)) return true
+  if (device.modelIds?.some((id) => pids.includes(id))) return true
+  return false
+}
+
 export function resolveModelForDevice(
   device: OpenLogiDevice,
   options?: { allowGenericFallback?: boolean },
@@ -934,18 +940,22 @@ export function resolveModelForDevice(
   const allowGenericFallback = options?.allowGenericFallback ?? true
   const name = device.name.toLowerCase()
 
-  if (name.includes('g502 x') || device.productId === 0x409f || device.id === 'demo-g502x') {
+  // Pass 1: Match by device name or device-specific USB PID / HID++ 0x0003 WPID
+  if (
+    name.includes('g502 x') ||
+    hasDevicePid(device, 0x409f, 0xc098) ||
+    device.id === 'demo-g502x'
+  ) {
     return MODEL_CATALOG['g502-x-lightspeed']
   }
   if (
     (name.includes('g502') && name.includes('lightspeed')) ||
-    device.productId === 0x407f ||
-    device.productId === 0xc08d ||
+    hasDevicePid(device, 0x407f, 0xc08d) ||
     device.id === 'demo-g502ls'
   ) {
     return MODEL_CATALOG['g502-lightspeed']
   }
-  if (name.includes('g502') || device.productId === 0xc08b || device.id === 'demo-g502hero') {
+  if (name.includes('g502') || hasDevicePid(device, 0xc08b) || device.id === 'demo-g502hero') {
     return MODEL_CATALOG['g502-hero']
   }
 
@@ -953,12 +963,7 @@ export function resolveModelForDevice(
     name.includes('pro x') ||
     name.includes('superlight') ||
     name.includes('g pro') ||
-    device.productId === 0x4093 ||
-    device.productId === 0x40b8 ||
-    device.productId === 0x4079 ||
-    device.productId === 0xc088 ||
-    device.productId === 0xc547 ||
-    device.productId === 0xc54d ||
+    hasDevicePid(device, 0x4093, 0x40b8, 0x4079, 0xc088) ||
     device.id === 'demo-prox'
   ) {
     return MODEL_CATALOG['g-pro-x-superlight']
@@ -968,30 +973,20 @@ export function resolveModelForDevice(
     name.includes('g703') ||
     name.includes('g603') ||
     name.includes('g403') ||
-    device.productId === 0x4086 ||
-    device.productId === 0xc090 ||
-    device.productId === 0x4070 ||
-    device.productId === 0xc087 ||
-    device.productId === 0x406c ||
+    hasDevicePid(device, 0x4086, 0xc090, 0x4070, 0xc087, 0x406c) ||
     device.id === 'demo-g703'
   ) {
     return MODEL_CATALOG['g703-lightspeed']
   }
 
-  if (
-    name.includes('g604') ||
-    device.productId === 0x4085 ||
-    device.productId === 0xb024 ||
-    device.id === 'demo-g604'
-  ) {
+  if (name.includes('g604') || hasDevicePid(device, 0x4085, 0xb024) || device.id === 'demo-g604') {
     return MODEL_CATALOG['g604-lightspeed']
   }
 
   if (
     name.includes('g305') ||
     name.includes('g304') ||
-    device.productId === 0x4074 ||
-    device.productId === 0xc53f ||
+    hasDevicePid(device, 0x4074) ||
     device.id === 'demo-g305'
   ) {
     return MODEL_CATALOG['g305-lightspeed']
@@ -1000,8 +995,7 @@ export function resolveModelForDevice(
   if (
     name.includes('g203') ||
     name.includes('g102') ||
-    device.productId === 0xc092 ||
-    device.productId === 0xc084 ||
+    hasDevicePid(device, 0xc092, 0xc084) ||
     device.id === 'demo-g203'
   ) {
     return MODEL_CATALOG['g203-lightsync']
@@ -1010,11 +1004,8 @@ export function resolveModelForDevice(
   if (
     name.includes('g435') ||
     name.includes('g733') ||
-    device.productId === 0x0adf ||
-    device.productId === 0x0ab5 ||
-    device.productId === 0x0b1f ||
-    device.id === 'demo-g435' ||
-    (allowGenericFallback && device.kind === 'headset')
+    hasDevicePid(device, 0x0adf, 0x0ab5, 0x0b1f) ||
+    device.id === 'demo-g435'
   ) {
     return MODEL_CATALOG['g435-headset']
   }
@@ -1023,7 +1014,7 @@ export function resolveModelForDevice(
     name.includes('g512') ||
     name.includes('g513') ||
     name.includes('g413') ||
-    device.productId === 0xc33c ||
+    hasDevicePid(device, 0xc33c) ||
     device.id === 'demo-g512'
   ) {
     return MODEL_CATALOG['g512-carbon']
@@ -1032,8 +1023,7 @@ export function resolveModelForDevice(
   if (
     name.includes('g915 tkl') ||
     name.includes('g913') ||
-    device.productId === 0x408e ||
-    device.productId === 0xc343 ||
+    hasDevicePid(device, 0x408e, 0xc343) ||
     device.id === 'demo-g915tkl'
   ) {
     return MODEL_CATALOG['g915-tkl']
@@ -1042,11 +1032,30 @@ export function resolveModelForDevice(
   if (
     name.includes('g915') ||
     name.includes('g815') ||
-    device.productId === 0xc33f ||
-    device.id === 'demo-g915x' ||
-    (allowGenericFallback && device.kind === 'keyboard')
+    hasDevicePid(device, 0xc33f, 0x407c) ||
+    device.id === 'demo-g915x'
   ) {
     return MODEL_CATALOG['g915-x-lightspeed']
+  }
+
+  // Pass 2: Receiver PID and device-kind fallback only when neither firmware name nor 0x0003 modelId matched
+  if (allowGenericFallback) {
+    const receiverPid = device.receiverProductId ?? device.productId
+    if (receiverPid === 0xc53f) {
+      return MODEL_CATALOG['g305-lightspeed']
+    }
+    if (receiverPid === 0xc547 || receiverPid === 0xc54d) {
+      return MODEL_CATALOG['g-pro-x-superlight']
+    }
+    if (receiverPid === 0xc541) {
+      return MODEL_CATALOG['g915-x-lightspeed']
+    }
+    if (device.kind === 'headset') {
+      return MODEL_CATALOG['g435-headset']
+    }
+    if (device.kind === 'keyboard') {
+      return MODEL_CATALOG['g915-x-lightspeed']
+    }
   }
 
   return null
@@ -1059,13 +1068,13 @@ export function resolveOfficialPageUrl(device: OpenLogiDevice): string | null {
   if (name.includes('g502 x plus')) {
     return 'https://www.logitechg.com/en-us/shop/p/g502-x-plus-wireless-lightforce'
   }
-  if (name.includes('superlight 2 dex') || device.productId === 0x40b8) {
+  if (name.includes('superlight 2 dex') || hasDevicePid(device, 0x40b8)) {
     return 'https://www.logitechg.com/en-us/shop/p/pro-x-superlight-2-dex'
   }
-  if (name.includes('g733') || device.productId === 0x0ab5 || device.productId === 0x0b1f) {
+  if (name.includes('g733') || hasDevicePid(device, 0x0ab5, 0x0b1f)) {
     return 'https://www.logitechg.com/en-us/shop/p/g733-rgb-wireless-headset'
   }
-  if (name.includes('g815') || device.productId === 0xc33f) {
+  if (name.includes('g815') || hasDevicePid(device, 0xc33f)) {
     return 'https://www.logitechg.com/en-us/shop/p/g815-low-profile-rgb-mechanical-gaming-keyboard'
   }
   if (name.includes('mx master 3s') || device.id === 'demo-mx3s') {
@@ -1075,13 +1084,10 @@ export function resolveOfficialPageUrl(device: OpenLogiDevice): string | null {
   // Discontinued or distinct siblings that borrow another product's 3D model
   if (
     name.includes('g603') ||
-    device.productId === 0x406c ||
+    hasDevicePid(device, 0x406c, 0xc084, 0x4079, 0xc088) ||
     name.includes('g403') ||
     name.includes('g413') ||
     name.includes('prodigy') ||
-    device.productId === 0xc084 ||
-    device.productId === 0x4079 ||
-    device.productId === 0xc088 ||
     (name.includes('g pro') && !name.includes('pro x') && !name.includes('superlight'))
   ) {
     return null

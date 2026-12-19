@@ -8,7 +8,10 @@ import {
   BatteryLow,
   BatteryMedium,
   BatteryWarning,
+  Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   FlaskConical,
@@ -145,6 +148,29 @@ function BatteryStatusIcon({
   return <Icon className={className} style={{ color }} />
 }
 
+type GearCategory = 'mouse' | 'keyboard' | 'headset' | 'camera'
+
+const GEAR_CATEGORIES: ReadonlyArray<{ id: GearCategory; label: string }> = [
+  { id: 'mouse', label: 'Mice' },
+  { id: 'keyboard', label: 'Keyboards' },
+  { id: 'headset', label: 'Headsets' },
+  { id: 'camera', label: 'Cameras' },
+]
+
+function getGearCategory(kind: OpenLogiDevice['kind']): GearCategory {
+  if (kind === 'keyboard') return 'keyboard'
+  if (kind === 'headset') return 'headset'
+  if (kind === 'camera') return 'camera'
+  return 'mouse'
+}
+
+function DeviceKindIcon({ kind, className }: { kind: OpenLogiDevice['kind']; className?: string }) {
+  if (kind === 'keyboard') return <Keyboard className={className} />
+  if (kind === 'headset') return <Headphones className={className} />
+  if (kind === 'camera') return <Camera className={className} />
+  return <Mouse className={className} />
+}
+
 function getDefaultTabForDevice(device: OpenLogiDevice | null): string {
   if (!device) return 'dpi'
   if (device.dpi) return 'dpi'
@@ -185,6 +211,7 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
     () => true,
   )
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+  const [narrowGearExpanded, setNarrowGearExpanded] = useState(false)
   const [protocolDialogOpen, setProtocolDialogOpen] = useState(false)
   const [legalDialogOpen, setLegalDialogOpen] = useState(false)
   const [webHidNoticeAccepted, setWebHidNoticeAccepted] = useState(
@@ -222,6 +249,54 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
     return () => window.cancelAnimationFrame(frame)
   }, [mode, webHidAvailable, webHidNoticeAccepted])
 
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)')
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setNarrowGearExpanded(false)
+      }
+    }
+    mq.addEventListener('change', handleChange)
+    return () => mq.removeEventListener('change', handleChange)
+  }, [])
+
+  useEffect(() => {
+    if (!narrowGearExpanded) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setNarrowGearExpanded(false)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [narrowGearExpanded])
+
+  useEffect(() => {
+    if (!narrowGearExpanded) return
+
+    const html = document.documentElement
+    const body = document.body
+    const scrollbarWidth = window.innerWidth - html.clientWidth
+    const prevHtmlOverflow = html.style.overflow
+    const prevBodyOverflow = body.style.overflow
+    const prevBodyPaddingRight = body.style.paddingRight
+    const prevHtmlOverscroll = html.style.overscrollBehavior
+
+    html.style.overflow = 'hidden'
+    body.style.overflow = 'hidden'
+    html.style.overscrollBehavior = 'none'
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`
+    }
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow
+      body.style.overflow = prevBodyOverflow
+      body.style.paddingRight = prevBodyPaddingRight
+      html.style.overscrollBehavior = prevHtmlOverscroll
+    }
+  }, [narrowGearExpanded])
+
   const webHidNoticeOpen =
     mounted && mode === 'live' && !webHidAvailable && !webHidNoticeAccepted && webHidNoticeReady
 
@@ -238,6 +313,31 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
 
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null
   const currentDeviceId = selectedDevice?.id ?? null
+  const gearLabel = mode === 'live' ? 'Live Gear' : 'Virtual Gear'
+  const activeGearCategory = selectedDevice ? getGearCategory(selectedDevice.kind) : null
+
+  const gearCategoryCounts = useMemo(() => {
+    const counts: Record<GearCategory, number> = {
+      mouse: 0,
+      keyboard: 0,
+      headset: 0,
+      camera: 0,
+    }
+    for (const dev of devices) {
+      counts[getGearCategory(dev.kind)] += 1
+    }
+    return GEAR_CATEGORIES.filter((cat) => counts[cat.id] > 0).map((cat) => ({
+      ...cat,
+      count: counts[cat.id],
+    }))
+  }, [devices])
+
+  const handleSelectDevice = (id: string) => {
+    setSelectedDeviceId(id)
+    if (!window.matchMedia('(min-width: 1280px)').matches) {
+      setNarrowGearExpanded(false)
+    }
+  }
 
   const defaultRgbZone =
     selectedDevice?.rgb?.zones.find((z) => z.effect !== 'disabled') ?? selectedDevice?.rgb?.zones[0]
@@ -745,12 +845,12 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
         />
       )}
 
-      {/* Floating Side Panels Overlay (Desktop) / Stacked Panels (Smaller Viewports) */}
+      {/* Floating Side Panels Overlay (Desktop) / Collapsible Side Drawer + Stacked Configurator (Smaller Viewports) */}
       <main
         className={
           devices.length === 0
             ? 'relative z-10 order-2 mx-auto flex w-full max-w-[1520px] flex-1 flex-col justify-start px-4 py-3 sm:px-7'
-            : 'relative z-10 order-5 mx-auto flex w-full max-w-[1600px] flex-1 flex-col justify-start px-4 pt-2 pb-8 sm:px-7 xl:pointer-events-none xl:order-2 xl:min-h-0 xl:pt-3 xl:pb-2'
+            : 'relative order-5 mx-auto flex w-full max-w-[1600px] flex-1 flex-col justify-start px-4 pt-2 pb-8 sm:px-7 xl:pointer-events-none xl:z-10 xl:order-2 xl:min-h-0 xl:pt-3 xl:pb-2'
         }
       >
         {devices.length === 0 ? (
@@ -823,61 +923,144 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
             </div>
           )
         ) : (
-          <div className="grid items-start gap-6 md:grid-cols-[276px_minmax(0,1fr)] xl:flex xl:h-full xl:w-full xl:items-start xl:justify-between xl:gap-0">
-            {/* LEFT: Floating Connected Gear Card */}
-            <aside className="xl:pointer-events-auto xl:w-[276px] xl:shrink-0">
-              <div className="studio-card flex flex-col rounded-2xl p-4 xl:max-h-[calc(100dvh-188px)]">
-                <div className="mb-3 flex shrink-0 items-center justify-between px-0.5">
-                  <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                    {mode === 'live' ? 'Live Gear' : 'Virtual Gear'} ({devices.length})
+          <div className="mx-auto w-full max-w-2xl xl:mx-0 xl:flex xl:h-full xl:max-w-none xl:items-start xl:justify-between">
+            {/* Collapsed Left-Edge Handle (narrow viewports only; desktop always shows the full card) */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Expand ${gearLabel} (${devices.length})`}
+                  aria-controls="studio-gear-panel"
+                  aria-expanded={false}
+                  onClick={() => setNarrowGearExpanded(true)}
+                  className={`studio-card group fixed top-[156px] left-0 z-30 flex cursor-pointer flex-col items-center gap-2.5 rounded-l-none rounded-r-2xl border-l-0! pt-4 pr-3 pb-3 pl-2.5 text-muted-foreground transition-[transform,opacity,visibility,padding,color] duration-300 ease-out hover:pr-3.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring xl:hidden ${
+                    narrowGearExpanded
+                      ? 'pointer-events-none invisible -translate-x-full opacity-0'
+                      : 'pointer-events-auto visible translate-x-0 opacity-100'
+                  }`}
+                >
+                  <span className="flex size-6 items-center justify-center">
+                    <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                   </span>
-                  {mode === 'live' ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label="Connect new device"
-                          onClick={handleConnect}
-                          disabled={!webHidAvailable || connectWebHid.isPending}
-                          className="text-muted-foreground hover:text-foreground"
+                  <span className="flex flex-col items-center gap-3">
+                    {gearCategoryCounts.map((cat) => {
+                      const isActiveCategory = cat.id === activeGearCategory
+                      return (
+                        <span
+                          key={cat.id}
+                          className={`relative flex size-8 items-center justify-center rounded-lg border transition-colors ${
+                            isActiveCategory
+                              ? 'border-primary/30 bg-primary/12 text-primary'
+                              : 'border-border/80 bg-surface-well/80 text-muted-foreground group-hover:text-foreground'
+                          }`}
                         >
-                          <Plus className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="right">Connect new device</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    devices.length < openLogiManager.getDemoCatalogCount() && (
+                          <DeviceKindIcon kind={cat.id} className="size-4" />
+                          <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] leading-none font-bold text-primary-foreground shadow-xs ring-2 ring-card">
+                            {cat.count}
+                          </span>
+                        </span>
+                      )
+                    })}
+                  </span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                {gearLabel} ({devices.length}) · Expand
+              </TooltipContent>
+            </Tooltip>
+
+            {/* Narrow-Viewport Backdrop Scrim when Gear Drawer is Expanded */}
+            <div
+              aria-hidden="true"
+              onClick={() => setNarrowGearExpanded(false)}
+              className={`fixed inset-0 z-[38] touch-none bg-background/45 backdrop-blur-[2px] transition-opacity duration-300 xl:hidden ${
+                narrowGearExpanded
+                  ? 'pointer-events-auto opacity-100'
+                  : 'pointer-events-none opacity-0'
+              }`}
+            />
+
+            {/* LEFT: Always-Visible Floating Card (Desktop) / Same-Level Slide-Out Edge Drawer (Narrow Viewports) */}
+            <aside
+              id="studio-gear-panel"
+              aria-label={gearLabel}
+              className={`fixed top-[156px] left-0 z-40 w-[min(292px,calc(100vw-1rem))] overscroll-contain transition-[transform,opacity,visibility] duration-300 ease-out xl:pointer-events-auto xl:visible xl:static xl:top-auto xl:left-auto xl:z-auto xl:w-[276px] xl:shrink-0 xl:translate-x-0 xl:opacity-100 xl:transition-none ${
+                narrowGearExpanded
+                  ? 'pointer-events-auto visible translate-x-0 opacity-100'
+                  : 'pointer-events-none invisible -translate-x-full opacity-0'
+              }`}
+            >
+              <div className="studio-card flex max-h-[calc(100dvh-172px)] flex-col rounded-2xl p-4 max-xl:rounded-l-none max-xl:border-l-0! xl:max-h-[calc(100dvh-188px)]">
+                <div className="mb-3 flex shrink-0 items-center justify-between gap-2 px-0.5">
+                  <span className="truncate text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                    {gearLabel} ({devices.length})
+                  </span>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {mode === 'live' ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
                             type="button"
                             variant="ghost"
                             size="icon-xs"
-                            aria-label="Restore virtual devices"
-                            onClick={() => restoreDemoDevices.mutate()}
-                            disabled={restoreDemoDevices.isPending}
+                            aria-label="Connect new device"
+                            onClick={handleConnect}
+                            disabled={!webHidAvailable || connectWebHid.isPending}
                             className="text-muted-foreground hover:text-foreground"
                           >
                             <Plus className="size-3.5" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent side="right">Restore virtual devices</TooltipContent>
+                        <TooltipContent side="right">Connect new device</TooltipContent>
                       </Tooltip>
-                    )
-                  )}
+                    ) : (
+                      devices.length < openLogiManager.getDemoCatalogCount() && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label="Restore virtual devices"
+                              onClick={() => restoreDemoDevices.mutate()}
+                              disabled={restoreDemoDevices.isPending}
+                              className="text-muted-foreground hover:text-foreground"
+                            >
+                              <Plus className="size-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="right">Restore virtual devices</TooltipContent>
+                        </Tooltip>
+                      )
+                    )}
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`Collapse ${gearLabel}`}
+                          aria-controls="studio-gear-panel"
+                          aria-expanded
+                          onClick={() => setNarrowGearExpanded(false)}
+                          className="text-muted-foreground hover:text-foreground xl:hidden"
+                        >
+                          <ChevronLeft className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right">Collapse {gearLabel}</TooltipContent>
+                    </Tooltip>
+                  </div>
                 </div>
 
                 {/* Height-capped list: extra devices scroll instead of growing the card */}
-                <div className="-mr-2 max-h-[440px] min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto pr-2 xl:max-h-none">
+                <div className="studio-scrollbar -mr-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2">
                   <DeviceGearList
                     devices={devices}
                     selectedDeviceId={selectedDevice?.id ?? null}
                     reconnectingDeviceId={reconnectingDeviceId}
                     removingDeviceId={removingDeviceId}
-                    onSelect={setSelectedDeviceId}
+                    onSelect={handleSelectDevice}
                     onReconnect={handleReconnectDevice}
                     onRemove={handleRemoveDevice}
                   />
@@ -886,9 +1069,9 @@ export function OpenLogiStudio({ mode }: OpenLogiStudioProps) {
             </aside>
 
             {/* RIGHT: Unified Floating Configurator Card */}
-            <section className="xl:pointer-events-auto xl:w-[372px] xl:shrink-0">
+            <section className="w-full xl:pointer-events-auto xl:ml-auto xl:w-[372px] xl:shrink-0">
               {selectedDevice && (
-                <div className="studio-card [scrollbar-width:thin] rounded-2xl p-4 sm:p-5 xl:max-h-[calc(100dvh-188px)] xl:overflow-y-auto">
+                <div className="studio-card studio-scrollbar rounded-2xl p-4 sm:p-5 xl:max-h-[calc(100dvh-188px)] xl:overflow-y-auto">
                   <Tabs
                     value={effectiveActiveTab}
                     onValueChange={handleTabChange}
@@ -1344,13 +1527,11 @@ function DeviceGearList({
   onRemove,
 }: DeviceGearListProps) {
   return (
-    <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-1">
+    <div className="grid grid-cols-1 gap-2.5">
       {devices.map((dev) => {
         const active = selectedDeviceId === dev.id
         const isReconnecting = reconnectingDeviceId === dev.id
         const isRemoving = removingDeviceId === dev.id
-        const Icon =
-          dev.kind === 'keyboard' ? Keyboard : dev.kind === 'headset' ? Headphones : Mouse
         const pidHex = `PID 0x${dev.productId.toString(16).padStart(4, '0')}`
 
         return (
@@ -1375,7 +1556,7 @@ function DeviceGearList({
                       : 'border-border/80 bg-card text-muted-foreground dark:bg-secondary/50'
                   }`}
                 >
-                  <Icon className="size-4" />
+                  <DeviceKindIcon kind={dev.kind} className="size-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-semibold text-foreground">

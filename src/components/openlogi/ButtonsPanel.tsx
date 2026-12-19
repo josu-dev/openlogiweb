@@ -285,7 +285,7 @@ export function ButtonsPanel({ device, selectedCid, onSelectCid }: ButtonsPanelP
       <div
         className={
           device.buttons.length > 3
-            ? '-mr-1 max-h-[192px] [scrollbar-width:thin] overflow-y-auto pr-1'
+            ? 'studio-scrollbar -mr-1 max-h-[192px] overflow-y-auto overscroll-contain pr-1'
             : ''
         }
       >
